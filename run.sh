@@ -41,13 +41,23 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-(cd backend && exec uv run uvicorn app.main:app --port 8000 --reload </dev/null) & pids+=($!)
+# First free port at or above the preferred one (override with API_PORT / WEB_PORT to start the search elsewhere).
+free_port() {
+  local p=$1
+  while (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null; do p=$((p + 1)); done
+  echo "$p"
+}
+API_PORT="$(free_port "${API_PORT:-8000}")"
+WEB_PORT="$(free_port "${WEB_PORT:-5173}")"
+export API_PORT  # the Vite dev server proxies /api to it
+
+(cd backend && exec uv run uvicorn app.main:app --port "$API_PORT" --reload </dev/null) & pids+=($!)
 # Two workers: one records, one makes the playable copies (ONE at a time, so conversions never fight over the CPU).
 (cd backend && exec uv run celery -A app.worker.celery worker -l info -c 4 -Q celery -n recorder@%h </dev/null) & pids+=($!)
 (cd backend && exec uv run celery -A app.worker.celery worker -l info -c 1 -Q media -n media@%h </dev/null) & pids+=($!)
-(cd frontend && exec npm run dev -- --host </dev/null) & pids+=($!)
+(cd frontend && exec npm run dev -- --host --port "$WEB_PORT" --strictPort </dev/null) & pids+=($!)
 
 echo
-echo "App:  http://localhost:5173"
+echo "App:  http://localhost:$WEB_PORT   (API on port $API_PORT)"
 echo "Create a user first:  uv run --project backend python scripts/create_user.py you@example.com 'password'"
 wait
