@@ -1,5 +1,7 @@
 """Files and rows for "the person behind a mark". The temporary candidates live in the video's folder (and go with it); a CHOSEN
 person becomes a PersonCrop row plus a JPEG under data/people/{project_id}/, which only an explicit delete (or the project) removes."""
+import base64
+import binascii
 import json
 import shutil
 from pathlib import Path
@@ -87,3 +89,45 @@ def delete_crop(db: Session, crop: PersonCrop) -> None:
     db.commit()
     if f:
         Path(f).unlink(missing_ok=True)
+
+
+def export_person(crop: PersonCrop | None) -> dict | None:
+    """What a markings file keeps about a mark's person (the picture is embedded), or None when there is no picture to keep."""
+    if crop is None or not crop.file or not Path(crop.file).is_file():
+        return None
+    return {"box": crop.box, "track": crop.track, "source": crop.source, "overridden": crop.overridden,
+            "image": base64.b64encode(Path(crop.file).read_bytes()).decode("ascii")}
+
+
+MAX_IMAGE_BYTES = 300_000
+
+
+def restore_person(db: Session, project_id: int, mark: Mark, video_name: str, marking_label: str | None, p) -> PersonCrop | None:
+    """Bring a person's picture back from a markings file (p is a MarkingsFilePerson). Returns None if the picture is not a usable JPEG.
+    The mark must already have its id (flush first)."""
+    try:
+        raw = base64.b64decode(p.image, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if not raw.startswith(b"\xff\xd8") or len(raw) > MAX_IMAGE_BYTES:
+        return None
+    crop = PersonCrop(project_id=project_id, video_id=mark.video_id, mark_id=mark.id, video_name=video_name, time_s=mark.time_s,
+                      direction=mark.direction, marking_label=marking_label, box=list(p.box), track=[list(r) for r in p.track],
+                      source=p.source, overridden=p.overridden, file="")
+    db.add(crop)
+    db.flush()
+    dest = people_dir(project_id) / f"{crop.id}.jpg"
+    dest.write_bytes(raw)
+    crop.file = str(dest)
+    return crop
+
+
+def stats(db: Session, project_id: int) -> dict:
+    rows = db.execute(select(PersonCrop.source, PersonCrop.overridden).where(PersonCrop.project_id == project_id)).all()
+    auto = sum(1 for s, o in rows if s == "auto" and not o)
+    confirmed = sum(1 for s, o in rows if s == "reviewer" and not o)
+    corrected = sum(1 for s, o in rows if o)
+    total = len(rows)
+    return {"total": total, "auto": auto, "confirmed": confirmed, "corrected": corrected,
+            "first_pick_right": round((auto + confirmed) / total, 4) if total else None}
+

@@ -72,7 +72,9 @@ export interface PersonCrop {
 }
 export type PersonStateName = "none" | "running" | "failed" | "needs_choice" | "chosen";
 export interface PersonState { state: PersonStateName; confident: boolean | null; candidates: PersonCandidate[]; person: PersonCrop | null }
-export interface VideoPeople { crops: PersonCrop[]; needs_choice: number[]; running: number[] }
+/** How often the computer's first pick was right, from the pictures saved in a project. */
+export interface PersonStats { total: number; auto: number; confirmed: number; corrected: number; first_pick_right: number | null }
+export interface VideoPeople { crops: PersonCrop[]; needs_choice: number[]; running: number[]; searched_empty?: number[] }
 export type MarkFields = Pick<Mark, "time_s"> & { marking_type_id: number };
 export interface Camera {
   id: number; project_id: number; name: string; rtsp_url_masked: string; default_minutes: number; created_at: string;
@@ -180,11 +182,14 @@ export const api = {
   clearPoint: (id: number) => req<Mark>(`/marks/${id}/point`, { method: "DELETE" }),
   deleteMark: (id: number) => req<void>(`/marks/${id}`, { method: "DELETE" }),
   importMarkings: (vid: number, mode: "append" | "replace", data: MarkingsFile) =>
-    req<{ imported: number; skipped: number; created_types: string[] }>(`/videos/${vid}/marks/import`, { method: "POST", body: body({ mode, data }) }),
+    req<{ imported: number; skipped: number; created_types: string[]; people: number }>(`/videos/${vid}/marks/import`, { method: "POST", body: body({ mode, data }) }),
   videoPeople: (vid: number) => req<VideoPeople>(`/videos/${vid}/people`),
   person: (markId: number) => req<PersonState>(`/marks/${markId}/person`),
   detectPerson: (markId: number) => req<PersonState>(`/marks/${markId}/person/detect`, { method: "POST" }),
   choosePerson: (markId: number, rank: number) => req<PersonState>(`/marks/${markId}/person`, { method: "PUT", body: body({ rank }) }),
+  identifyAll: (vid: number) => req<{ queued: number }>(`/videos/${vid}/people/detect-all`, { method: "POST" }),
+  cancelIdentify: (vid: number) => req<void>(`/videos/${vid}/people/cancel`, { method: "POST" }),
+  peopleStats: (pid: number) => req<PersonStats>(`/projects/${pid}/people-stats`),
   clearPerson: (markId: number) => req<void>(`/marks/${markId}/person`, { method: "DELETE" }),
   dismissPerson: (markId: number) => req<void>(`/marks/${markId}/person/candidates`, { method: "DELETE" }),
   projectPersonCrops: (pid: number) => req<PersonCrop[]>(`/projects/${pid}/person-crops`),

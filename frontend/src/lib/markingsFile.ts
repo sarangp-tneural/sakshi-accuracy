@@ -5,10 +5,10 @@ export interface MarkingsFile {
   lines?: unknown[] | null;
   roi?: unknown;
   marking_types?: { label: string; direction?: "in" | "out" | null; key_code?: string | null; color?: string | null }[];
-  marks: { time_s: number; label: string; x?: number | null; y?: number | null; created_at?: string | null }[];
+  marks: { time_s: number; label: string; x?: number | null; y?: number | null; created_at?: string | null; person?: unknown }[];
 }
 
-export type ParsedMarkings = { ok: true; data: MarkingsFile; marks: number; labels: string[] } | { ok: false; error: string };
+export type ParsedMarkings = { ok: true; data: MarkingsFile; marks: number; labels: string[]; people: number } | { ok: false; error: string };
 
 export function parseMarkingsFile(text: string): ParsedMarkings {
   let j: unknown;
@@ -21,5 +21,6 @@ export function parseMarkingsFile(text: string): ParsedMarkings {
       return { ok: false, error: "A mark in the file is missing its time or marking." };
   }
   const labels = [...new Set(o.marks.map((m) => m.label.trim()))];
-  return { ok: true, data: o as MarkingsFile, marks: o.marks.length, labels };
+  const people = o.marks.filter((m) => m.person).length; // marks that come with a picture of who it was
+  return { ok: true, data: o as MarkingsFile, marks: o.marks.length, labels, people };
 }

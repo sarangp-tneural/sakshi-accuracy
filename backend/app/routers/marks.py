@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from .. import key_registry as kr
+from .. import key_registry as kr, person_store
 from ..deps import current_user, get_mark, get_video
 from ..models import Mark, MarkingType, PersonCrop, Project, User, UserSettings
 from ..schemas import MarkIn, MarkOut, MarkPatch, MarkingsImportIn, MarkingsImportOut, PointIn
@@ -172,6 +172,7 @@ def import_marks(video_id: int, body: MarkingsImportIn, db: Session = Depends(ge
             v.lines = [ln.model_dump(exclude_none=True) for ln in data.lines]
         v.roi = data.roi.model_dump() if data.roi else None
     imported = skipped = 0
+    with_people: list = []
     for m in data.marks:
         if v.duration_s is not None and m.time_s > v.duration_s + 1:
             skipped += 1
@@ -186,5 +187,13 @@ def import_marks(video_id: int, body: MarkingsImportIn, db: Session = Depends(ge
             mk.created_at = ca
         db.add(mk)
         imported += 1
+        if m.person:
+            with_people.append((mk, m, t.label))
+    people = 0
+    if with_people:
+        db.flush()  # the marks need their ids
+        for mk, m, label in with_people:
+            if person_store.restore_person(db, v.project_id, mk, v.name, label, m.person):
+                people += 1
     db.commit()
-    return MarkingsImportOut(imported=imported, skipped=skipped, created_types=created)
+    return MarkingsImportOut(imported=imported, skipped=skipped, created_types=created, people=people)

@@ -159,8 +159,8 @@ def _person_failed_key(mark_id: int) -> str:
     return f"sv:person:failed:{mark_id}"
 
 
-def person_start(mark_id: int) -> None:
-    _r().set(_person_key(mark_id), "1", ex=PERSON_TTL_S)
+def person_start(mark_id: int, ttl: int = PERSON_TTL_S) -> None:
+    _r().set(_person_key(mark_id), "1", ex=ttl)
     _r().delete(_person_failed_key(mark_id))
 
 

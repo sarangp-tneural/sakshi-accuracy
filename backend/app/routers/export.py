@@ -14,7 +14,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import current_user, get_video
-from ..models import Mark, MarkingType, User
+from .. import person_store
+from ..models import Mark, MarkingType, PersonCrop, User
 from .videos import pick_video_file
 from .sakshi import _evaluation, comparison_for
 
@@ -98,6 +99,15 @@ def _markings_json(db: Session, v) -> str:
     types = [t for t in db.scalars(select(MarkingType).where(MarkingType.project_id == v.project_id)
                                    .order_by(MarkingType.sort_order, MarkingType.id)) if not t.archived or t.id in used]
     by_id = {t.id: t.label for t in types}
+    crops = {c.mark_id: c for c in db.scalars(select(PersonCrop).where(PersonCrop.video_id == v.id, PersonCrop.mark_id.is_not(None)))}
+
+    def mark_json(m):
+        d = {"time_s": m.time_s, "label": by_id[m.marking_type_id], "x": m.x, "y": m.y, "created_at": m.created_at.isoformat()}
+        person = person_store.export_person(crops.get(m.id))
+        if person:
+            d["person"] = person  # the picture of who it was travels with the mark
+        return d
+
     body = {
         "version": 1,
         "video": {"name": v.name, "duration_s": v.duration_s},
@@ -105,9 +115,7 @@ def _markings_json(db: Session, v) -> str:
         "roi": v.roi,
         "marking_types": [{"label": t.label, "direction": t.direction, "key_code": t.key_code, "color": t.color}
                           for t in types],
-        "marks": [{"time_s": m.time_s, "label": by_id[m.marking_type_id], "x": m.x, "y": m.y,
-                   "created_at": m.created_at.isoformat()}
-                  for m in marks if m.marking_type_id in by_id],
+        "marks": [mark_json(m) for m in marks if m.marking_type_id in by_id],
     }
     return json.dumps(body, indent=1)
 

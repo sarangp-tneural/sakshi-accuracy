@@ -25,7 +25,7 @@ export default function ImportMarkingsDialog({ videoId, videoName, onClose, onIm
     setBusy(true);
     try {
       const r = await api.importMarkings(videoId, mode, parsed.data);
-      const extra = [r.skipped ? `${r.skipped} skipped (past the end of the video)` : "", r.created_types.length ? `new markings: ${r.created_types.join(", ")}` : ""].filter(Boolean);
+      const extra = [r.people ? `${r.people} picture${r.people === 1 ? "" : "s"} of people` : "", r.skipped ? `${r.skipped} skipped (past the end of the video)` : "", r.created_types.length ? `new markings: ${r.created_types.join(", ")}` : ""].filter(Boolean);
       toast.success(`Imported ${r.imported} mark${r.imported === 1 ? "" : "s"}${extra.length ? " · " + extra.join(" · ") : ""}`);
       onImported?.();
       onClose();
@@ -40,7 +40,7 @@ export default function ImportMarkingsDialog({ videoId, videoName, onClose, onIm
       {parsed && !parsed.ok && <p role="alert" style={{ color: "var(--danger, #c0392b)", margin: 0 }}>{fileName}: {parsed.error}</p>}
       {parsed?.ok && (
         <>
-          <p style={{ margin: 0 }}><b>{parsed.marks}</b> mark{parsed.marks === 1 ? "" : "s"} · {parsed.labels.length} marking{parsed.labels.length === 1 ? "" : "s"}: {parsed.labels.join(", ") || "none"}</p>
+          <p style={{ margin: 0 }}><b>{parsed.marks}</b> mark{parsed.marks === 1 ? "" : "s"} · {parsed.labels.length} marking{parsed.labels.length === 1 ? "" : "s"}: {parsed.labels.join(", ") || "none"}{parsed.people > 0 && <> · {parsed.people} with a picture of the person</>}</p>
           <fieldset style={{ border: "1px solid var(--border)", borderRadius: 8 }}>
             <legend>If this video already has marks</legend>
             <label className="switch"><input type="radio" name="imode" checked={mode === "append"} onChange={() => setMode("append")} /> Add these to the existing marks</label>

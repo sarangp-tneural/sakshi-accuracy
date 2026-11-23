@@ -225,7 +225,7 @@ def test_video_people_in_one_request(client, auth, run_tasks, monkeypatch):
     r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
     assert len(r["crops"]) == 2 and r["needs_choice"] == []
     other_vid = setup(client, auth)[1]                       # another video's people never leak in
-    assert client.get(f"/api/videos/{other_vid}/people", headers=auth).json() == {"crops": [], "needs_choice": [], "running": []}
+    assert client.get(f"/api/videos/{other_vid}/people", headers=auth).json() == {"crops": [], "needs_choice": [], "running": [], "searched_empty": []}
     assert client.get(f"/api/videos/{vid}/people", headers=make_user("o@x.com")[1]).status_code == 404
     assert client.get(f"/api/videos/{vid}/people").status_code == 401
 
@@ -243,3 +243,110 @@ def test_none_of_these_dismisses_the_candidates_but_keeps_a_chosen_person(client
     assert client.delete(f"/api/marks/{unsure['id']}/person/candidates", headers=make_user("o2@x.com")[1]).status_code == 404
     control.person_start(unsure["id"])
     assert client.delete(f"/api/marks/{unsure['id']}/person/candidates", headers=auth).status_code == 409
+
+
+# ---- the person travels in the markings file ----
+def test_markings_file_carries_the_person_and_import_restores_the_picture(client, auth, run_tasks):
+    pid, vid = setup(client, auth)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    data = client.get(f"/api/videos/{vid}/markings.json", headers=auth).json()
+    p = data["marks"][0]["person"]
+    assert p["source"] == "auto" and len(p["box"]) == 4 and p["track"] and p["image"].startswith("/9j/")  # base64 of a JPEG
+    other_pid, other = setup(client, auth, identify=False)
+    r = client.post(f"/api/videos/{other}/marks/import", json={"mode": "append", "data": data}, headers=auth).json()
+    assert r["imported"] == 1 and r["people"] == 1
+    marks = client.get(f"/api/videos/{other}/marks", headers=auth).json()
+    cid = marks[0]["person_crop_id"]
+    assert cid is not None
+    assert client.get(f"/api/person-crops/{cid}/image", headers=auth).content[:2] == b"\xff\xd8"
+    s = client.get(f"/api/marks/{marks[0]['id']}/person", headers=auth).json()
+    assert s["state"] == "chosen" and s["person"]["video_name"] == "door.mp4" and s["person"]["marking_label"] == "Male IN"
+    assert s["person"]["project_id"] == other_pid and s["person"]["track"] == p["track"]
+    assert Path(crops_in_db()[-1][4]).parent == storage.people_path(other_pid)
+
+
+def test_import_ignores_a_bad_picture_but_keeps_the_mark_and_old_files_still_import(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    mk(client, auth, vid, 3.0, "Male IN")
+    good = client.get(f"/api/videos/{vid}/markings.json", headers=auth).json()
+    _, other = setup(client, auth, identify=False)
+    url = f"/api/videos/{other}/marks/import"
+    for bad_image in ["not base64 !!", "aGVsbG8="]:  # not base64; base64 of "hello", which is not a JPEG
+        d = {**good, "marks": [{**good["marks"][0], "person": {**good["marks"][0]["person"], "image": bad_image}}]}
+        r = client.post(url, json={"mode": "append", "data": d}, headers=auth)
+        assert r.status_code == 200 and r.json()["imported"] == 1 and r.json()["people"] == 0
+    d = {**good, "marks": [{**good["marks"][0], "person": {**good["marks"][0]["person"], "box": [0, 0, 2, 1]}}]}
+    assert client.post(url, json={"mode": "append", "data": d}, headers=auth).status_code == 422  # a box outside the picture
+    old = {**good, "marks": [{k: v for k, v in good["marks"][0].items() if k != "person"}]}      # a file from before this existed
+    assert client.post(url, json={"mode": "append", "data": old}, headers=auth).json()["people"] == 0
+    assert len(crops_in_db()) == 1  # only the original crop exists: nothing was restored
+
+
+def test_replacing_marks_leaves_the_old_pictures_alone(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    mk(client, auth, vid, 3.0, "Male IN")
+    data = client.get(f"/api/videos/{vid}/markings.json", headers=auth).json()
+    f = crops_in_db()[0][4]
+    client.post(f"/api/videos/{vid}/marks/import", json={"mode": "replace", "data": data}, headers=auth)
+    rows = crops_in_db()
+    assert len(rows) == 2 and Path(f).is_file() and sorted(r[3] is None for r in rows) == [False, True]  # kept on purpose, now without a mark
+
+
+# ---- identify all marks ----
+def test_identify_all_queues_only_marks_that_have_no_person_yet(client, auth, monkeypatch):
+    queued = []
+    monkeypatch.setattr(worker, "enqueue", lambda task, mark_id: queued.append(mark_id))
+    pid, vid = setup(client, auth, identify=False)
+    a, b, c = (mk(client, auth, vid, t, "Male IN").json() for t in (1.0, 2.0, 3.0))
+    assert client.post(f"/api/videos/{vid}/people/detect-all", headers=auth).status_code == 409  # the switch is off
+    client.patch(f"/api/projects/{pid}", json={"identify_people": True}, headers=auth)
+    control.person_start(b["id"])  # b is being looked at already
+    r = client.post(f"/api/videos/{vid}/people/detect-all", headers=auth)
+    assert r.status_code == 202 and r.json() == {"queued": 2} and queued == [a["id"], c["id"]]
+    assert control.person_running(a["id"]) and control.person_running(c["id"])
+    # asking again queues nothing new
+    queued.clear()
+    assert client.post(f"/api/videos/{vid}/people/detect-all", headers=auth).json() == {"queued": 0} and queued == []
+    # cancel: every flag goes, so the tasks still waiting do nothing
+    assert client.post(f"/api/videos/{vid}/people/cancel", headers=auth).status_code == 204
+    assert not any(control.person_running(m["id"]) for m in (a, b, c))
+    assert client.get(f"/api/videos/{vid}/people", headers=auth).json()["running"] == []
+
+
+def test_identify_all_runs_through_and_skips_what_is_saved_or_waiting(client, auth, run_tasks):
+    pid, vid = setup(client, auth, identify=False)
+    sure = mk(client, auth, vid, 3.0, "Male IN").json()
+    unsure = mk(client, auth, vid, 3.5, "Male OUT").json()
+    client.patch(f"/api/projects/{pid}", json={"identify_people": True}, headers=auth)
+    assert client.post(f"/api/videos/{vid}/people/detect-all", headers=auth).json() == {"queued": 2}
+    s = client.get(f"/api/videos/{vid}/people", headers=auth).json()
+    assert [c["mark_id"] for c in s["crops"]] == [sure["id"]] and s["needs_choice"] == [unsure["id"]] and s["running"] == []
+    assert client.post(f"/api/videos/{vid}/people/detect-all", headers=auth).json() == {"queued": 0}  # nothing left to do
+    other = make_user("o3@x.com")[1]
+    assert client.post(f"/api/videos/{vid}/people/detect-all", headers=other).status_code == 404
+    assert client.post(f"/api/videos/{vid}/people/cancel", headers=other).status_code == 404
+
+
+# ---- how often the first pick was right ----
+def test_people_stats_count_auto_confirmed_and_corrected(client, auth, run_tasks):
+    pid, vid = setup(client, auth)
+    assert client.get(f"/api/projects/{pid}/people-stats", headers=auth).json() == {"total": 0, "auto": 0, "confirmed": 0, "corrected": 0, "first_pick_right": None}
+    mk(client, auth, vid, 3.0, "Male IN")                                    # saved by itself
+    b = mk(client, auth, vid, 3.5, "Male OUT").json()                       # unsure: the reviewer takes the first pick
+    c = mk(client, auth, vid, 4.0, "Female OUT").json()                     # unsure: the reviewer takes the second
+    client.put(f"/api/marks/{b['id']}/person", json={"rank": 1}, headers=auth)
+    client.put(f"/api/marks/{c['id']}/person", json={"rank": 2}, headers=auth)
+    st = client.get(f"/api/projects/{pid}/people-stats", headers=auth).json()
+    assert st == {"total": 3, "auto": 1, "confirmed": 1, "corrected": 1, "first_pick_right": 0.6667}
+    assert client.get(f"/api/projects/{pid}/people-stats", headers=make_user("o4@x.com")[1]).status_code == 404
+    assert client.get(f"/api/projects/{pid}/people-stats").status_code == 401
+
+
+def test_a_mark_where_nobody_was_found_is_reported_and_not_queued_again(client, auth, run_tasks, monkeypatch):
+    _, vid = setup(client, auth)
+    monkeypatch.setattr(worker, "get_detector", lambda: (lambda frame: []))  # nobody in any frame
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
+    assert r["searched_empty"] == [m["id"]] and r["needs_choice"] == [] and r["crops"] == []
+    assert client.post(f"/api/videos/{vid}/people/detect-all", headers=auth).json() == {"queued": 0}
+    assert client.get(f"/api/marks/{m['id']}/person", headers=auth).json()["state"] == "none"  # ...and the screen says "nobody found"

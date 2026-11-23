@@ -85,7 +85,7 @@ export default function Count() {
   // who was it? (project switch "Identify people"): the computer finds the person behind each mark, the reviewer confirms when it is unsure
   const [identifyOn, setIdentifyOn] = useState(false);
   const identifyRef = useRef(false); identifyRef.current = identifyOn;
-  const [people, setPeople] = useState<VideoPeople>({ crops: [], needs_choice: [], running: [] });
+  const [people, setPeople] = useState<VideoPeople>({ crops: [], needs_choice: [], running: [], searched_empty: [] });
   const [peopleKey, setPeopleKey] = useState(0); // bump to ask the server again
   const lastMarkAt = useRef<number | null>(null);
   const [showPeopleBoxes, setShowPeopleBoxes] = useState(() => { try { return localStorage.getItem("sv_people") !== "0"; } catch { return true; } });
@@ -93,6 +93,7 @@ export default function Count() {
   const [whoFor, setWhoFor] = useState<number | null>(null); // the mark whose person is being chosen
   const [whoState, setWhoState] = useState<PersonState | null>(null);
   const [whoBusy, setWhoBusy] = useState(false);
+  const [batchTotal, setBatchTotal] = useState<number | null>(null); // "Identify all": how many marks were queued, while it runs
   const cropByMark = useMemo(() => new Map(people.crops.filter((c) => c.mark_id !== null).map((c) => [c.mark_id as number, c.id])), [people.crops]);
   const needSet = useMemo(() => new Set(people.needs_choice), [people.needs_choice]);
   const runSet = useMemo(() => new Set(people.running), [people.running]);
@@ -430,6 +431,24 @@ export default function Count() {
     (had ? api.clearPerson(mid) : Promise.resolve()).then(() => api.dismissPerson(mid)).then(() => { setWhoFor(null); setPeopleKey((k) => k + 1); })
       .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
   }, [whoFor, whoBusy, cropByMark, toast, focusStage]);
+  const identifyAll = useCallback(() => {
+    api.identifyAll(id).then(({ queued }) => {
+      if (queued === 0) { toast.info("Every mark already has a person, or is waiting for you to choose."); return; }
+      setBatchTotal(queued); lastMarkAt.current = Date.now(); setPeopleKey((k) => k + 1);
+    }).catch(toast.error);
+  }, [id, toast]);
+  const cancelIdentifyAll = useCallback(() => {
+    setBatchTotal(null);
+    api.cancelIdentify(id).then(() => setPeopleKey((k) => k + 1)).catch(toast.error);
+  }, [id, toast]);
+  useEffect(() => { // the batch is over when nothing is being looked at any more
+    if (batchTotal !== null && people.running.length === 0 && Date.now() - (lastMarkAt.current ?? 0) > 1500) {
+      setBatchTotal(null);
+      toast.success(`Finished looking at ${batchTotal} mark${batchTotal === 1 ? "" : "s"}.`);
+    }
+  }, [batchTotal, people.running, toast]);
+  const emptySet = useMemo(() => new Set(people.searched_empty ?? []), [people.searched_empty]);
+  const waitingMarks = useMemo(() => marks.filter((m) => m.id > 0 && !cropByMark.has(m.id) && !needSet.has(m.id) && !runSet.has(m.id) && !emptySet.has(m.id)).length, [marks, cropByMark, needSet, runSet, emptySet]);
   const reviewIds = useMemo(() => reviewList(marks, people.needs_choice), [marks, people.needs_choice]);
   const refocus = (e: React.SyntheticEvent) => { if (shouldRefocus(e.target)) setTimeout(focusStage, 0); };
 
@@ -558,10 +577,11 @@ export default function Count() {
         <SakshiComparison videoId={id} types={types} marksVersion={version} onExport={() => setShowExport(true)} onSaved={() => setResultVersion((x) => x + 1)} />
         <EvaluationPanel videoId={id} version={version + resultVersion} />
       </div>
-      {showPeople && <PeopleDialog projectId={video.project_id} videoId={id} onClose={() => { setShowPeople(false); setTimeout(focusStage, 0); }} onChanged={() => setPeopleKey((k) => k + 1)} />}
+      {showPeople && <PeopleDialog projectId={video.project_id} videoId={id} refresh={people.crops.length * 1000 + people.needs_choice.length}
+        identify={{ canRun: identifyOn && !noVideo, waiting: waitingMarks, running: people.running.length, batchTotal, onRun: identifyAll, onCancel: cancelIdentifyAll }} onClose={() => { setShowPeople(false); setTimeout(focusStage, 0); }} onChanged={() => setPeopleKey((k) => k + 1)} />}
       {showFiles && <ExportDialog mode="files" videoId={id} videoName={video.name} onClose={() => { setShowFiles(false); setTimeout(focusStage, 0); }} />}
       {showExport && <ExportDialog mode="report" videoId={id} videoName={video.name} onClose={() => { setShowExport(false); setTimeout(focusStage, 0); }} />}
-      {showImport && <ImportMarkingsDialog videoId={id} videoName={video.name} onClose={() => { setShowImport(false); setTimeout(focusStage, 0); }} onImported={() => { Promise.all([api.video(id), api.marks(id)]).then(async ([v, m]) => { setTypes(await api.markingTypes(v.project_id)); setVideo(v); setLines(v.lines ?? []); setRoi(v.roi ?? null); setMarks(m); setVersion((x) => x + 1); }).catch((e) => toast.error(e)); }} />}
+      {showImport && <ImportMarkingsDialog videoId={id} videoName={video.name} onClose={() => { setShowImport(false); setTimeout(focusStage, 0); }} onImported={() => { Promise.all([api.video(id), api.marks(id)]).then(async ([v, m]) => { setTypes(await api.markingTypes(v.project_id)); setVideo(v); setLines(v.lines ?? []); setRoi(v.roi ?? null); setMarks(m); setVersion((x) => x + 1); setPeopleKey((k) => k + 1); }).catch((e) => toast.error(e)); }} />}
     </div>
   );
 }

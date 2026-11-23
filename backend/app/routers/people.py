@@ -10,7 +10,7 @@ from .. import control, person_store, worker
 from ..db import get_db
 from ..deps import current_user, get_mark, get_person_crop, get_project, get_video
 from ..models import Mark, MarkingType, PersonCrop, Project, User, Video
-from ..schemas import PersonCandidateOut, PersonChoiceIn, PersonCropOut, PersonStateOut, VideoPeopleOut
+from ..schemas import PersonCandidateOut, PersonChoiceIn, PersonCropOut, PersonStateOut, PersonStatsOut, VideoPeopleOut
 
 router = APIRouter(tags=["people"])
 
@@ -56,15 +56,51 @@ def video_people(video_id: int, db: Session = Depends(get_db), user: User = Depe
     mark_ids = list(db.scalars(select(Mark.id).where(Mark.video_id == video_id).order_by(Mark.time_s)).all())
     running = control.persons_running(mark_ids)
     saved = {c.mark_id for c in crops}
-    needs = []
+    needs, empty = [], []
     for mid in mark_ids:
         if mid in running or mid in saved:
             continue
         data = person_store.read_candidates(video_id, mid)
         if data and data.get("candidates"):
             needs.append(mid)
+        elif data:
+            empty.append(mid)
     return VideoPeopleOut(crops=[PersonCropOut.model_validate(c) for c in crops], needs_choice=needs,
-                          running=[m for m in mark_ids if m in running])
+                          running=[m for m in mark_ids if m in running], searched_empty=empty)
+
+
+BATCH_TTL_S = 6 * 3600  # a long queue of marks must not lose its place because the flags expired
+MAX_BATCH = 2000
+
+
+@router.post("/videos/{video_id}/people/detect-all", status_code=202)
+def detect_all(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)) -> dict:
+    """Look for the person behind every mark of this video that has none yet (not already saved, waiting for a choice, or being
+    looked at). They go through the vision worker one after another; Cancel stops the rest."""
+    v = get_video(db, user, video_id)
+    check_can_identify(get_project(db, user, v.project_id), v)
+    mark_ids = list(db.scalars(select(Mark.id).where(Mark.video_id == video_id).order_by(Mark.time_s)).all())
+    saved = set(db.scalars(select(PersonCrop.mark_id).where(PersonCrop.video_id == video_id, PersonCrop.mark_id.is_not(None))).all())
+    running = control.persons_running(mark_ids)
+    todo = [m for m in mark_ids if m not in saved and m not in running and not person_store.read_candidates(video_id, m)][:MAX_BATCH]
+    for mid in todo:
+        control.person_start(mid, BATCH_TTL_S)
+        worker.enqueue(worker.detect_person, mid)
+    return {"queued": len(todo)}
+
+
+@router.post("/videos/{video_id}/people/cancel", status_code=204)
+def cancel_all(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Stop looking: marks still waiting in the queue are skipped (the one being looked at finishes)."""
+    get_video(db, user, video_id)
+    for mid in db.scalars(select(Mark.id).where(Mark.video_id == video_id)).all():
+        control.person_clear(mid)
+
+
+@router.get("/projects/{project_id}/people-stats", response_model=PersonStatsOut)
+def people_stats(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    get_project(db, user, project_id)
+    return person_store.stats(db, project_id)
 
 
 @router.post("/marks/{mark_id}/person/detect", status_code=202, response_model=PersonStateOut)

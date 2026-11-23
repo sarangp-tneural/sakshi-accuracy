@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxAt, candidateColor, hitCandidate, nextToReview, personNote, pollNeeded, reviewList } from "./person";
+import { batchProgress, boxAt, candidateColor, hitCandidate, nextToReview, personNote, pollNeeded, reviewList, statsLine } from "./person";
 
 const track = [[1.0, 0.1, 0.1, 0.2, 0.3], [2.0, 0.3, 0.1, 0.4, 0.3], [3.0, 0.3, 0.5, 0.4, 0.7]];
 
@@ -66,3 +66,18 @@ describe("review and polling", () => {
     expect(personNote("chosen", true, 2)).toBe("");
   });
 });
+
+describe("stats and batches", () => {
+  it("says how often the first pick was right", () => {
+    expect(statsLine({ total: 0, auto: 0, confirmed: 0, corrected: 0, first_pick_right: null })).toBeNull();
+    const t = statsLine({ total: 10, auto: 5, confirmed: 3, corrected: 2, first_pick_right: 0.8 })!;
+    expect(t).toContain("8 of 10"); expect(t).toContain("80%"); expect(t).toContain("5 saved by itself"); expect(t).toContain("2 corrected");
+  });
+  it("follows a batch from the marks still being looked at", () => {
+    expect(batchProgress(40, 40)).toEqual({ done: 0, total: 40, finished: false });
+    expect(batchProgress(40, 12)).toEqual({ done: 28, total: 40, finished: false });
+    expect(batchProgress(40, 0)).toEqual({ done: 40, total: 40, finished: true });
+    expect(batchProgress(5, 9).done).toBe(0); // marks made meanwhile never push it below zero
+  });
+});
+

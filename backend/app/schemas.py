@@ -287,6 +287,7 @@ class VideoPeopleOut(BaseModel):
     crops: list[PersonCropOut]  # the saved pictures of this video's marks
     needs_choice: list[int]  # marks with candidates waiting for a choice
     running: list[int]  # marks being looked at right now
+    searched_empty: list[int] = []  # marks that were looked at and nobody was found
 
 
 class PersonChoiceIn(BaseModel):
@@ -300,12 +301,28 @@ class MarkingsFileType(BaseModel):
     color: HexColor | None = None
 
 
+class MarkingsFilePerson(BaseModel):
+    """The person behind a mark, as saved in a markings file (the picture travels inside as base64 JPEG)."""
+    box: list[float] = Field(min_length=4, max_length=4)
+    track: list[Annotated[list[float], Field(min_length=5, max_length=5)]] = Field(default=[], max_length=300)
+    source: Literal["auto", "reviewer"] = "reviewer"
+    overridden: bool = False
+    image: str = Field(max_length=500_000)  # base64 of the JPEG
+
+    @model_validator(mode="after")
+    def _inside(self):
+        if any(not (0 <= v <= 1) for v in self.box) or any(not (0 <= v <= 1) for row in self.track for v in row[1:]):
+            raise ValueError("person boxes are fractions of the picture (0..1)")
+        return self
+
+
 class MarkingsFileMark(BaseModel):
     time_s: float = Field(ge=0)
     label: str = Field(min_length=1, max_length=60)
     x: float | None = Field(default=None, ge=0, le=1)
     y: float | None = Field(default=None, ge=0, le=1)
     created_at: datetime | None = None
+    person: MarkingsFilePerson | None = None
 
     @model_validator(mode="after")
     def _both_or_none(self):
@@ -332,6 +349,16 @@ class MarkingsImportOut(BaseModel):
     imported: int
     skipped: int
     created_types: list[str]
+    people: int = 0  # pictures of people restored from the file
+
+
+class PersonStatsOut(BaseModel):
+    """How often the computer's first pick was right, from the pictures saved in a project."""
+    total: int
+    auto: int  # the computer was sure and nobody changed it
+    confirmed: int  # a person chose the computer's first pick
+    corrected: int  # a person chose someone else
+    first_pick_right: float | None  # (auto + confirmed) / total, None with no pictures yet
 
 
 class SakshiIO(BaseModel):

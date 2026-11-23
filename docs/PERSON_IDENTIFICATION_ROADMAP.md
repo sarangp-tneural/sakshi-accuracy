@@ -133,6 +133,8 @@ Build only the method chosen in Stage 1. Keep the model behind one function so i
 
 ## Stage 5: Hardening and release
 
+**Status (2026-11-23): items 1-3 built and checked in the real app; the server rollout and the pilot are still to do.** (1) The markings file now carries the person: each mark with a saved picture gets a `person` block (box, track, source, and the JPEG embedded as base64), and importing restores the pictures (about 10 KB each; the file grows accordingly). A bad picture is skipped without losing the mark; older files still import. (2) People dialog > "Identify the other N marks" looks for the person behind every mark of the video that has none yet, one at a time on the vision worker, with progress and Cancel (`POST /videos/{id}/people/detect-all` and `/people/cancel`). Marks already saved, waiting for a choice, or searched with nobody found are not queued again. (3) The same dialog says how often the computer's first pick was right ("4 of 5 saved pictures (80%): 0 saved by itself, 4 confirmed, 1 corrected"), from `GET /projects/{id}/people-stats`; marks where you chose "None of these" are not counted. Not done: the model and `sakshi-vision` service on the E2E server (steps are in `docs/DEPLOY.md`), measuring the server's CPU speed, and the one-week pilot.
+
 1. **Export/import.** Add the optional `person` block to the markings file (`routers/export.py`, `MarkingsFileMark` in `schemas.py`, `lib/markingsFile.ts`). Import keeps the choice but not the crop image, which is regenerated on demand.
 2. **Batch (optional).** "Identify all marks" for a video with progress and Cancel, modelled on Find still moments. Only if single-mark speed from Stage 1.5 makes it practical.
 3. **Reports.** Confirm crops never appear in CSV/XLSX exports.

@@ -59,7 +59,7 @@ def test_export_then_import_round_trip(client, auth):
 
     b = new_video(client, auth)  # a different project, with its own default markings
     r = client.post(f"/api/videos/{b}/marks/import", json={"mode": "append", "data": data}, headers=auth)
-    assert r.status_code == 200 and r.json() == {"imported": 2, "skipped": 0, "created_types": []}
+    assert r.status_code == 200 and r.json() == {"imported": 2, "skipped": 0, "created_types": [], "people": 0}
     marks = client.get(f"/api/videos/{b}/marks", headers=auth).json()
     assert [(x["time_s"], x["direction"], x["x"]) for x in marks] == [(5, "in", 0.25), (9, "out", None)]
     assert marks[0]["created_at"].startswith(m["created_at"][:19])
@@ -83,7 +83,7 @@ def test_unknown_label_creates_type_and_far_marks_are_skipped(client, auth):
             "marks": [{"time_s": 3, "label": "Child IN"}, {"time_s": 3, "label": "male in"},
                       {"time_s": 999, "label": "Child IN"}]}
     r = client.post(f"/api/videos/{vid}/marks/import", json={"mode": "append", "data": data}, headers=auth).json()
-    assert r == {"imported": 2, "skipped": 1, "created_types": ["Child IN"]}
+    assert r == {"imported": 2, "skipped": 1, "created_types": ["Child IN"], "people": 0}
     ts = client.get(f"/api/projects/{pid}/marking-types", headers=auth).json()
     new = next(t for t in ts if t["label"] == "Child IN")
     assert new["direction"] == "in" and new["color"] == "#112233"

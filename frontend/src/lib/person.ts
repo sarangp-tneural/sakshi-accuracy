@@ -60,3 +60,17 @@ export function personNote(state: string, confident: boolean | null, candidates:
   if (state === "needs_choice") return "Click the right person.";
   return "";
 }
+
+/** One plain sentence about how often the computer's first pick was right (null while there is nothing to say yet). */
+export function statsLine(s: { total: number; auto: number; confirmed: number; corrected: number; first_pick_right: number | null }): string | null {
+  if (s.total === 0 || s.first_pick_right === null) return null;
+  const right = s.auto + s.confirmed;
+  return `The computer's first pick was right for ${right} of ${s.total} saved pictures (${Math.round(s.first_pick_right * 100)}%): ${s.auto} saved by itself, ${s.confirmed} confirmed by you, ${s.corrected} corrected. Marks where you chose "None of these" are not counted.`;
+}
+
+/** Where a batch of "Identify all" is: how many are done, out of how many (marks still being looked at = running). */
+export function batchProgress(total: number, running: number): { done: number; total: number; finished: boolean } {
+  const done = Math.max(0, Math.min(total, total - running));
+  return { done, total, finished: running === 0 };
+}
+
