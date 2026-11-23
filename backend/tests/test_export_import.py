@@ -123,3 +123,15 @@ def test_bundle_zip_has_video_and_importable_markings(client, auth):
     assert client.get(f"/api/videos/{vid}/bundle.zip", headers=make_user("b@x.com")[1]).status_code == 404
     client.delete(f"/api/videos/{vid}/file", headers=auth)
     assert client.get(f"/api/videos/{vid}/bundle.zip", headers=auth).status_code == 410
+
+
+def test_in_side_survives_markings_export_and_import(client, auth):
+    a = new_video(client, auth)
+    line = {"id": "l1", "name": "Door", "x1": 0.1, "y1": 0.5, "x2": 0.9, "y2": 0.5, "color": "#ffcc00", "in_side": "left"}
+    assert client.put(f"/api/videos/{a}/lines", json={"lines": [line]}, headers=auth).status_code == 200
+    data = client.get(f"/api/videos/{a}/markings.json", headers=auth).json()
+    assert data["lines"][0]["in_side"] == "left"
+    b = new_video(client, auth)
+    r = client.post(f"/api/videos/{b}/marks/import", json={"mode": "replace", "data": data}, headers=auth)
+    assert r.status_code == 200
+    assert client.get(f"/api/videos/{b}", headers=auth).json()["lines"][0]["in_side"] == "left"

@@ -150,7 +150,7 @@ def import_marks(video_id: int, body: MarkingsImportIn, db: Session = Depends(ge
     if body.mode == "replace":
         db.execute(delete(Mark).where(Mark.video_id == video_id))
         if data.lines is not None:
-            v.lines = [ln.model_dump() for ln in data.lines]
+            v.lines = [ln.model_dump(exclude_none=True) for ln in data.lines]
         v.roi = data.roi.model_dump() if data.roi else None
     imported = skipped = 0
     for m in data.marks:

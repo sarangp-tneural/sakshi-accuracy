@@ -118,7 +118,7 @@ def patch_camera(camera_id: int, body: CameraPatch, db: Session = Depends(get_db
 def put_camera_lines(camera_id: int, body: LinesIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Replace the camera's lines. Only recordings started afterwards get them; existing videos keep their own."""
     c = get_camera(db, user, camera_id)
-    c.lines = [ln.model_dump() for ln in body.lines]
+    c.lines = [ln.model_dump(exclude_none=True) for ln in body.lines]
     db.commit()
     return _out(db, [c])[0]
 

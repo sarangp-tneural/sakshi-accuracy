@@ -238,7 +238,7 @@ def get_video_ep(video_id: int, db: Session = Depends(get_db), user: User = Depe
 def put_video_lines(video_id: int, body: LinesIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Replace this video's lines (the camera and other videos are not touched)."""
     v = get_video(db, user, video_id)
-    v.lines = [ln.model_dump() for ln in body.lines]
+    v.lines = [ln.model_dump(exclude_none=True) for ln in body.lines]
     db.commit()
     return with_summary(db, [v])[0]
 

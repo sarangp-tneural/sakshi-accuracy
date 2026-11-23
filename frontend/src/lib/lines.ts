@@ -1,5 +1,9 @@
 /** Virtual reference lines: normalised 0..1 coordinates of the picture, so they survive any resolution or zoom. */
-export interface VirtualLine { id: string; name: string; x1: number; y1: number; x2: number; y2: number; color: string }
+export interface VirtualLine {
+  id: string; name: string; x1: number; y1: number; x2: number; y2: number; color: string;
+  /** Which side of the arrow p1->p2 counts as IN, as seen on screen (y down). Not set = unknown. */
+  in_side?: "left" | "right";
+}
 
 export const MAX_LINES = 20;
 export const MAX_LINE_NAME = 40;
@@ -13,6 +17,30 @@ export type Part = "p1" | "p2" | "body";
 export interface Px { w: number; h: number } // size of the drawn picture in pixels
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+/** Unit vector (in pixels) pointing toward the IN side of the line, or null when the side is not set or the line has no length.
+ *  "right" of p1->p2 on screen (y down) is where side() > 0, i.e. the direction (-dy, dx). */
+export function inNormal(l: VirtualLine, size: Px): { nx: number; ny: number } | null {
+  if (!l.in_side) return null;
+  const dx = (l.x2 - l.x1) * size.w, dy = (l.y2 - l.y1) * size.h;
+  const len = Math.hypot(dx, dy);
+  if (len === 0) return null;
+  const sign = l.in_side === "right" ? 1 : -1;
+  return { nx: (sign * -dy) / len, ny: (sign * dx) / len };
+}
+
+/** The other side counts as IN. A line with no side set becomes "right". */
+export function swapSide(l: VirtualLine): VirtualLine {
+  return { ...l, in_side: l.in_side === "right" ? "left" : "right" };
+}
+
+/** Is the point (normalised) on the IN side or the OUT side of the line? null when the side is not set or the point is on the line. */
+export function inSideOf(l: VirtualLine, x: number, y: number, size: Px): "in" | "out" | null {
+  if (!l.in_side) return null;
+  const s = (l.x2 - l.x1) * size.w * (y - l.y1) * size.h - (l.y2 - l.y1) * size.h * (x - l.x1) * size.w;
+  if (s === 0) return null;
+  return (s > 0) === (l.in_side === "right") ? "in" : "out";
+}
 
 export function makeId(): string {
   return "l" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);

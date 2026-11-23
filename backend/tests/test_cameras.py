@@ -252,10 +252,25 @@ def test_camera_lines_save_and_come_back(client, auth, pid):
     assert client.put(f"/api/cameras/{cid}/lines", json={"lines": []}, headers=auth).json()["lines"] == []
 
 
-@pytest.mark.parametrize("bad", [line(x1=1.2), line(y2=-0.1), line(color="red"), line(name="x" * 41), line(i="")])
+@pytest.mark.parametrize("bad", [line(x1=1.2), line(y2=-0.1), line(color="red"), line(name="x" * 41), line(i=""), line(in_side="up"), line(in_side=1)])
 def test_lines_are_validated(client, auth, pid, bad):
     cid = make(client, auth, pid).json()["id"]
     assert client.put(f"/api/cameras/{cid}/lines", json={"lines": [bad]}, headers=auth).status_code == 422
+
+
+def test_in_side_is_saved_copied_and_optional(client, auth, pid, queued):
+    cid = make(client, auth, pid).json()["id"]
+    r = client.put(f"/api/cameras/{cid}/lines", json={"lines": [line("a", in_side="right"), line("b")]}, headers=auth).json()["lines"]
+    assert r[0]["in_side"] == "right" and r[1]["in_side"] is None  # unset comes back as null
+    from app.db import SessionLocal
+    from app.models import Camera
+    with SessionLocal() as db:
+        assert "in_side" not in db.get(Camera, cid).lines[1]  # ...and is not stored at all
+    vid = client.post(f"/api/cameras/{cid}/record", headers=auth).json()["id"]
+    assert [x["in_side"] for x in client.get(f"/api/videos/{vid}", headers=auth).json()["lines"]] == ["right", None]
+    r = client.put(f"/api/videos/{vid}/lines", json={"lines": [line("a", in_side="left")]}, headers=auth).json()["lines"]
+    assert r[0]["in_side"] == "left"
+    assert client.get(f"/api/projects/{pid}/cameras", headers=auth).json()[0]["lines"][0]["in_side"] == "right"  # camera untouched
 
 
 def test_too_many_lines_rejected(client, auth, pid):

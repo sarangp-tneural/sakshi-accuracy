@@ -1,4 +1,4 @@
-import { LINE_COLORS, MAX_LINE_NAME, MAX_LINES, type VirtualLine } from "../../lib/lines";
+import { LINE_COLORS, MAX_LINE_NAME, MAX_LINES, swapSide, type VirtualLine } from "../../lib/lines";
 import { Button } from "../ui/bits";
 
 /** The list beside the picture: rename, recolour and delete lines. Drawing happens on the picture itself. */
@@ -23,6 +23,9 @@ export default function LinesPanel({ lines, selectedId, onSelect, onChange }: {
                   aria-pressed={c === l.color} onClick={(e) => { e.stopPropagation(); patch(l.id, { color: c }); }} />
               ))}
             </span>
+            <Button size="sm" variant="ghost" aria-label={l.in_side ? `Swap which side of ${l.name || "the line"} is IN` : `Set which side of ${l.name || "the line"} is IN`}
+              title={l.in_side ? "IN is the side the arrow points to. Click to swap." : "Choose which side of the line counts as IN"}
+              onClick={(e) => { e.stopPropagation(); patch(l.id, { in_side: swapSide(l).in_side }); }}>{l.in_side ? "⇄ IN side" : "Set IN side"}</Button>
             <Button size="sm" variant="ghost" aria-label={`Delete ${l.name || "line"}`}
               onClick={(e) => { e.stopPropagation(); onChange(lines.filter((x) => x.id !== l.id)); if (l.id === selectedId) onSelect(null); }}>✕</Button>
           </li>

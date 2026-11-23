@@ -57,6 +57,8 @@ class VirtualLine(BaseModel):
     x2: Unit
     y2: Unit
     color: str = Field(default="#ffcc00", pattern=r"^#[0-9a-fA-F]{6}$")
+    # Which side of the arrow p1->p2 counts as IN, as seen on screen (y down). None = not set.
+    in_side: Literal["left", "right"] | None = None
 
 
 class LinesIn(BaseModel):
