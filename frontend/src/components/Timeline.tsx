@@ -1,11 +1,18 @@
 import { memo, useEffect, useMemo, useRef, type RefObject } from "react";
+import { personCropUrl } from "../api";
 import { fmtClock, fmtTime } from "../lib/format";
 import { ensureVisible, fullView, hitMarker, layoutY, panView, rulerStep, timeToX, visibleSlice, xToTime, zoomView, type View } from "../lib/timelineView";
 import { useTick } from "../lib/useTick";
 import { Button } from "./ui/bits";
 
 /** color: the marking's own hex colour, or null to use the IN/OUT colour. */
-export interface TimelineMark { id: number; time_s: number; direction: "in" | "out" | null; color: string | null; label: string; hasPoint: boolean }
+export interface TimelineMark {
+  id: number; time_s: number; direction: "in" | "out" | null; color: string | null; label: string; hasPoint: boolean;
+  personCropId?: number | null; // a saved picture of the person behind this mark: drawn beside it
+  needsChoice?: boolean; // the computer is not sure who it was: ringed in amber
+}
+
+const THUMB_W = 20, THUMB_H = 26;
 
 interface Props {
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -50,6 +57,12 @@ function Timeline({ videoRef, duration, marks, selectedId, onSelect, skipped }: 
   const live = useRef({ marks, selectedId, duration, onSelect, hasOther, skipped });
   live.current = { marks, selectedId, duration, onSelect, hasOther, skipped };
   const times = useRef<number[]>([]);
+  const thumbs = useRef(new Map<number, HTMLImageElement>()); // person pictures by crop id, loaded once
+  const thumb = (id: number) => {
+    let img = thumbs.current.get(id);
+    if (!img) { img = new Image(); img.onload = () => { dirty.current = true; }; img.src = personCropUrl(id); thumbs.current.set(id, img); }
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  };
   times.current = marks.map((m) => m.time_s);
 
   useEffect(() => { view.current = fullView(duration); dirty.current = true; }, [duration]);
@@ -133,6 +146,15 @@ function Timeline({ videoRef, duration, marks, selectedId, onSelect, skipped }: 
       else g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
       if (isSel) { g.strokeStyle = "#fff"; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + 4, 0, Math.PI * 2); g.stroke(); }
+      if (m.needsChoice) { g.strokeStyle = "#fbbf24"; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r + 3, 0, Math.PI * 2); g.stroke(); }
+      if (m.personCropId != null && !dense) { // the person's picture, beside the marker
+        const img = thumb(m.personCropId);
+        if (img) {
+          const tx = Math.min(x + r + 3, W - THUMB_W - 1), ty = y - THUMB_H / 2;
+          g.drawImage(img, tx, ty, THUMB_W, THUMB_H);
+          g.strokeStyle = "rgba(255,255,255,.7)"; g.lineWidth = 1; g.strokeRect(tx + 0.5, ty + 0.5, THUMB_W - 1, THUMB_H - 1);
+        }
+      }
     }
     // playhead
     const px = timeToX(Math.min(Math.max(t, 0), Math.max(dur, 0.001)), v, W);
@@ -202,7 +224,14 @@ function Timeline({ videoRef, duration, marks, selectedId, onSelect, skipped }: 
     const idx = hit(x, y);
     const m = idx >= 0 ? live.current.marks[idx] : null;
     const t = m ? m.time_s : xToTime(x, view.current, width.current);
-    el.textContent = m ? `${fmtTime(t)} · ${m.label}${m.hasPoint ? " · 📍" : ""}` : fmtTime(t);
+    const text = m ? `${fmtTime(t)} · ${m.label}${m.hasPoint ? " · 📍" : ""}${m.needsChoice ? " · who was it?" : ""}` : fmtTime(t);
+    if (m?.personCropId != null) { // a bigger picture of the person above the label
+      const img = document.createElement("img");
+      img.src = personCropUrl(m.personCropId); img.alt = ""; img.className = "tl-tip-img";
+      const label = document.createElement("div"); label.textContent = text;
+      el.replaceChildren(img, label);
+      el.style.top = "-112px";
+    } else { el.textContent = text; el.style.top = ""; }
     el.style.left = Math.min(Math.max(0, x - 50), Math.max(0, width.current - 130)) + "px";
     el.style.opacity = "1";
   };

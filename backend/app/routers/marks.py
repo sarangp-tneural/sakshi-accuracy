@@ -1,3 +1,4 @@
+import logging
 from datetime import timezone
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,10 +8,11 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from .. import key_registry as kr
 from ..deps import current_user, get_mark, get_video
-from ..models import Mark, MarkingType, User, UserSettings
+from ..models import Mark, MarkingType, PersonCrop, Project, User, UserSettings
 from ..schemas import MarkIn, MarkOut, MarkPatch, MarkingsImportIn, MarkingsImportOut, PointIn
 
 router = APIRouter(tags=["marks"])
+log = logging.getLogger(__name__)
 
 
 def _usable_type(db: Session, project_id: int, type_id: int) -> MarkingType:
@@ -25,7 +27,10 @@ def _usable_type(db: Session, project_id: int, type_id: int) -> MarkingType:
 @router.get("/videos/{video_id}/marks", response_model=list[MarkOut])
 def list_marks(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     get_video(db, user, video_id)
-    return db.scalars(select(Mark).where(Mark.video_id == video_id).order_by(Mark.time_s, Mark.id)).all()
+    marks = db.scalars(select(Mark).where(Mark.video_id == video_id).order_by(Mark.time_s, Mark.id)).all()
+    crops = dict(db.execute(select(PersonCrop.mark_id, PersonCrop.id).where(PersonCrop.video_id == video_id,
+                                                                            PersonCrop.mark_id.is_not(None))).all())
+    return [MarkOut.model_validate(m).model_copy(update={"person_crop_id": crops.get(m.id)}) for m in marks]
 
 
 @router.post("/videos/{video_id}/marks", response_model=MarkOut, status_code=201)
@@ -39,7 +44,21 @@ def create_mark(video_id: int, body: MarkIn, db: Session = Depends(get_db), user
     m = Mark(video_id=video_id, created_by=user.id, time_s=body.time_s, marking_type_id=t.id, direction=t.direction)
     db.add(m)
     db.commit()
+    _maybe_identify(db, v, m)
     return m
+
+
+def _maybe_identify(db: Session, v, m: Mark) -> None:
+    """If the project asks for it, start looking for the person behind this mark. Never gets in the way of marking."""
+    try:
+        p = db.get(Project, v.project_id)
+        if p and p.identify_people:
+            from .people import check_can_identify, start_identify
+
+            check_can_identify(p, v)  # no line / video not ready: simply nothing to do
+            start_identify(m.id)
+    except Exception as e:  # noqa: BLE001
+        log.debug("not identifying the person for mark %s: %s", m.id, e)
 
 
 @router.patch("/marks/{mark_id}", response_model=MarkOut)

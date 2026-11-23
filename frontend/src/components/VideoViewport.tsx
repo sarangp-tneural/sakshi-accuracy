@@ -8,6 +8,8 @@ import type { Roi } from "../api";
 import { overlayRect, type VirtualLine } from "../lib/lines";
 import { Button } from "./ui/bits";
 import LinesOverlay from "./lines/LinesOverlay";
+import PersonOverlay, { type PersonBoxData } from "./PersonOverlay";
+import type { PersonCandidate } from "../api";
 import RoiOverlay from "./lines/RoiOverlay";
 
 export interface PointMark { id: number; time_s: number; direction: "in" | "out" | null; color: string | null; label: string; x: number; y: number }
@@ -32,6 +34,13 @@ interface Props {
   onSelectLine: (id: string | null) => void;
   onLinesChange: (lines: VirtualLine[]) => void;
   onPick: (x: number, y: number) => void;
+  people: PersonBoxData[]; // saved people followed by a box while the playhead is near their mark (empty = off)
+  review: { markId: number; candidates: PersonCandidate[] } | null; // numbered boxes to click, while choosing the person for a mark
+  reviewNote: string;
+  reviewBusy: boolean;
+  onChoosePerson: (rank: number) => void;
+  onNonePerson: () => void;
+  onCancelReview: () => void;
   onToggle: () => void; // plain click on the picture: play / pause
   onLoadedMetadata: (v: HTMLVideoElement) => void;
   onPlay: () => void;
@@ -44,7 +53,7 @@ const DRAG_PX = 4;
 
 /** The stage: video (zoom 1x-8x with Ctrl+wheel, drag to pan), crisp overlay for points, click-to-pick, frame stepping. */
 const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
-  { videoRef, stageRef, src, fps, points, selectedId, showPoints, muted, pickMode, roi, editRoi, onRoiChange, lines, editLines, selectedLineId, onSelectLine, onLinesChange, onPick, onToggle, onLoadedMetadata, onPlay, onPause, children }, handle) {
+  { videoRef, stageRef, src, fps, points, selectedId, showPoints, muted, pickMode, roi, editRoi, onRoiChange, lines, editLines, selectedLineId, onSelectLine, onLinesChange, onPick, people, review, reviewNote, reviewBusy, onChoosePerson, onNonePerson, onCancelReview, onToggle, onLoadedMetadata, onPlay, onPause, children }, handle) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tr, setTr] = useState<Transform>(IDENTITY);
   const trRef = useRef(tr); trRef.current = tr;
@@ -233,6 +242,10 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
       {layout.vw > 0 && (lines.length > 0 || editLines) && (
         <LinesOverlay lines={lines} editing={editLines} selectedId={selectedLineId} onSelect={onSelectLine} onChange={onLinesChange}
           box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} />
+      )}
+      {layout.vw > 0 && (people.length > 0 || review) && (
+        <PersonOverlay box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} videoRef={videoRef} people={people}
+          review={review} note={reviewNote} busy={reviewBusy} onChoose={onChoosePerson} onNone={onNonePerson} onCancel={onCancelReview} />
       )}
       {layout.vw > 0 && editRoi && <RoiOverlay roi={roi} onChange={onRoiChange} box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} />}
       {pickMode && <div className="pickbanner" role="status">📍 Click where this person is · Esc to cancel</div>}

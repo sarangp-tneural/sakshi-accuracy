@@ -11,6 +11,7 @@ Current state: served over plain HTTP on port 80 (no domain / HTTPS yet).
 | Redis | Queue between API and worker | Docker (`docker compose`) |
 | API (uvicorn, :8000, localhost only) | Backend: logins, uploads, counting | systemd `sakshi-api` |
 | Worker (Celery) | RTSP recording, ffmpeg playable copies | systemd `sakshi-worker` |
+| Vision worker (Celery) | Finds the person behind a mark (AI model, on the CPU) | systemd `sakshi-vision` |
 | nginx (:80) | Serves the built frontend, forwards `/api/` to the API | system service |
 
 Videos are stored in `DATA_DIR` (`/opt/sakshi-verify/data`), twice per video (original + playable copy). Watch the disk.
@@ -158,6 +159,35 @@ sudo systemctl daemon-reload && sudo systemctl enable --now sakshi-media
 ```
 When updating an existing server, also change `sakshi-worker.service` to end with `-c 4 -Q celery`, then `sudo systemctl daemon-reload && sudo systemctl restart sakshi-worker`.
 
+**Vision worker (only if you use "Identify people"): finds the person behind each mark, one mark at a time.** It runs a small AI model (YOLO11 nano, about 10 MB, on the CPU) on a couple of seconds of video around each new mark, which takes about a second of 2 CPU cores per mark. It does nothing until a project turns "Identify people" on, and then only for new marks. Install it like this:
+```bash
+# 1. The model file (once). It is made with ultralytics, which the server does not need, so make it on your own computer:
+#      python -m venv /tmp/yolo && /tmp/yolo/bin/pip install ultralytics onnx
+#      /tmp/yolo/bin/python scripts/export_person_model.py          # writes data/models/yolo11n.onnx
+#    then copy it to the server:
+mkdir -p /opt/sakshi-verify/data/models
+scp data/models/yolo11n.onnx sarang@SERVER:/opt/sakshi-verify/data/models/
+# 2. The worker
+sudo tee /etc/systemd/system/sakshi-vision.service > /dev/null <<'EOF'
+[Unit]
+Description=Sakshi Verify vision worker (finds the person behind a mark, one at a time)
+After=docker.service network.target
+
+[Service]
+User=sarang
+WorkingDirectory=/opt/sakshi-verify/backend
+Nice=10
+ExecStart=/home/sarang/.local/bin/uv run celery -A app.worker.celery worker -l info -c 1 -Q vision -n vision@%h
+Restart=always
+KillMode=control-group
+
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload && sudo systemctl enable --now sakshi-vision
+```
+**People pictures are kept on purpose.** The pictures of the people behind marks are stored in `/opt/sakshi-verify/data/people/<project id>/`. They stay when a mark, a video file or a whole video is deleted, so this folder only grows (a few KB per picture). They are removed only by an explicit delete (one picture, or all of a video's pictures) or when the project is deleted. Include the folder in backups.
+
 `Restart=always` brings them back after a crash/reboot. `KillMode=control-group` makes stopping the worker also stop its ffmpeg children.
 
 ### 12. nginx
@@ -230,7 +260,7 @@ cd backend && uv sync && uv run alembic upgrade head   # new packages + DB migra
 cd ..
 cd frontend && npm ci && npm run build   # rebuild the website
 cd ..              
-sudo systemctl restart sakshi-api sakshi-worker
+sudo systemctl restart sakshi-api sakshi-worker sakshi-media sakshi-vision
 ```
 
 What each line does:
@@ -264,7 +294,7 @@ uv run --project backend python scripts/reprocess_playback.py --all --dry-run
 ## Part 3: Troubleshooting
 
 ```bash
-systemctl status sakshi-api sakshi-worker --no-pager
+systemctl status sakshi-api sakshi-worker sakshi-media sakshi-vision --no-pager
 journalctl -u sakshi-api -n 50 --no-pager          # API logs (add -f to follow)
 journalctl -u sakshi-worker -n 50 --no-pager       # recorder logs
 docker compose ps                                  # Postgres / Redis status

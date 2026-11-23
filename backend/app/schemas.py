@@ -20,6 +20,7 @@ class ProjectIn(BaseModel):
 class ProjectPatch(BaseModel):
     still_moments: bool | None = None
     keep_format: bool | None = None
+    identify_people: bool | None = None
 
 
 class ProjectOut(BaseModel):
@@ -28,6 +29,7 @@ class ProjectOut(BaseModel):
     name: str
     still_moments: bool = False  # Find / Skip still moments is offered on this project's videos
     keep_format: bool = True  # videos keep the stream's own format (no conversion)
+    identify_people: bool = False  # each new mark is matched to the person behind it
     created_at: datetime
     # filled in by the list endpoint (zeros for a project that was just created)
     video_count: int = 0
@@ -244,6 +246,51 @@ class MarkOut(BaseModel):
     x: float | None = None
     y: float | None = None
     created_at: datetime
+    person_crop_id: int | None = None  # the saved picture of the person behind this mark, if any
+
+
+class PersonCandidateOut(BaseModel):
+    rank: int  # 1 = the computer's first pick
+    reason: str  # pin (the reviewer pinned this person) | crossing (their feet crossed the line the right way) | nearest
+    t: float  # seconds into the video of the moment that best shows them
+    dist_px: float | None
+    box: list[float]  # [x1, y1, x2, y2] at t, normalised 0..1
+    track: list[list[float]]  # [[t, x1, y1, x2, y2], ...] their box through the window, normalised
+
+
+class PersonCropOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    project_id: int
+    video_id: int | None  # null once the video was deleted
+    mark_id: int | None
+    video_name: str
+    time_s: float
+    direction: str | None
+    marking_label: str | None
+    box: list[float]
+    track: list[list[float]]
+    source: str  # auto | reviewer
+    overridden: bool
+    created_at: datetime
+
+
+class PersonStateOut(BaseModel):
+    state: Literal["none", "running", "failed", "needs_choice", "chosen"]
+    confident: bool | None = None
+    candidates: list[PersonCandidateOut] = []
+    person: PersonCropOut | None = None
+
+
+class VideoPeopleOut(BaseModel):
+    """Everything the counting screen needs about the people of one video, in one request."""
+    crops: list[PersonCropOut]  # the saved pictures of this video's marks
+    needs_choice: list[int]  # marks with candidates waiting for a choice
+    running: list[int]  # marks being looked at right now
+
+
+class PersonChoiceIn(BaseModel):
+    rank: int = Field(ge=1, le=10)
 
 
 class MarkingsFileType(BaseModel):

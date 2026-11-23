@@ -11,7 +11,7 @@ from ..deps import current_user, get_project
 from ..dashboard import evaluation_rows
 from ..marking_defaults import seed_defaults
 from ..metrics import rollup, rollup_markings
-from ..models import Camera, Mark, MarkingType, Project, SakshiResult, User, Video
+from ..models import Camera, Mark, MarkingType, PersonCrop, Project, SakshiResult, User, Video
 from ..schemas import ProjectIn, ProjectOut, ProjectPatch
 from ..sql import sakshi_has_value
 
@@ -92,6 +92,8 @@ def patch_project(project_id: int, body: ProjectPatch, db: Session = Depends(get
         p.still_moments = body.still_moments
     if body.keep_format is not None:
         p.keep_format = body.keep_format
+    if body.identify_people is not None:
+        p.identify_people = body.identify_people
     db.commit()
     return with_summary(db, [p])[0]
 
@@ -132,9 +134,11 @@ def delete_project(project_id: int, db: Session = Depends(get_db), user: User = 
         db.execute(delete(SakshiResult).where(SakshiResult.video_id.in_(ids)))
         db.execute(delete(Mark).where(Mark.video_id.in_(ids)))
         db.execute(delete(Video).where(Video.id.in_(ids)))
+    db.execute(delete(PersonCrop).where(PersonCrop.project_id == p.id))  # the only thing that deletes people pictures with their project
     db.execute(delete(Camera).where(Camera.project_id == p.id))
     db.execute(delete(MarkingType).where(MarkingType.project_id == p.id))
     db.delete(p)
     db.commit()
     for vid in ids:
         shutil.rmtree(settings.data_dir / "videos" / str(vid), ignore_errors=True)
+    shutil.rmtree(settings.data_dir / "people" / str(p.id), ignore_errors=True)

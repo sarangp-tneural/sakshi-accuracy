@@ -87,6 +87,8 @@ Small, useful on its own, and a prerequisite for direction checking.
 
 ## Stage 3: Backend, detect and store
 
+**Status (2026-11-23): built, with no screen yet (Stage 4).** Per-project switch `identify_people` (off by default; turn it on with `PATCH /api/projects/{id}` `{"identify_people": true}` until Stage 4 adds the toggle). New marks are matched in the background by a `vision` worker (`run.sh` starts it; `docs/DEPLOY.md` has the systemd unit and the model export). `app/vision/` holds the pure logic (geometry, IoU tracker, ranking), the ONNX detector, the ffmpeg frame reader and the pipeline; `app/person_store.py` the files and rows; `app/routers/people.py` the API; table `person_crops` (migration `0015`) keeps chosen pictures when the mark, video file or video is deleted. Real-model check on the 6 pinned marks of "entance3": the person under the pin is among the top 3 candidates in 5 of 6 (the sixth is a corrupted stretch of the recording), the one confident answer is right, about 0.8 s per mark on 4 threads. Endpoints: `POST/GET/PUT/DELETE /marks/{id}/person`, `.../person/detect`, `.../person/candidates/{rank}.jpg`, `GET /person-crops/{id}/image`, `GET /projects/{id}/person-crops`, `DELETE /person-crops/{id}`, `DELETE /videos/{id}/person-crops`; `MarkOut.person_crop_id`.
+
 Build only the method chosen in Stage 1. Keep the model behind one function so it can be swapped.
 
 1. **Dependencies.** Add the chosen runtime to a new optional dependency group in `backend/pyproject.toml` (for example `vision`), so the base install stays small. Production target: ONNX + `onnxruntime` + `opencv-python-headless`.
@@ -113,6 +115,8 @@ Build only the method chosen in Stage 1. Keep the model behind one function so i
 ---
 
 ## Stage 4: Reviewer UI
+
+**Status (2026-11-23): built and checked in the real app (headless Chrome against the running stack, with a throwaway user and project that were deleted afterwards).** Settings has an "Identify people" Off/On switch. With it on, each new mark gets its person in the background: a sure match shows a green "✓" box that follows the person while the video plays near that mark, a small picture on the mark's row and a thumbnail beside the mark on the timeline. When the computer is unsure the mark gets an amber "?" and the header shows "N to review"; stepping through them (or the 👤 button on a mark row) pauses the video at the mark and draws 2-3 numbered boxes to click ("None of these" dismisses them, Esc cancels). A "People" button lists every saved picture of the project, including ones whose video was deleted, with delete per picture or per video; counting keys are ignored while it is open. Nothing opens or pauses by itself. Added on the backend: `GET /videos/{id}/people` (crops, marks needing a choice, marks being looked at, in one request) and `DELETE /marks/{id}/person/candidates` (None of these). Pure helpers and tests: `frontend/src/lib/person.ts`.
 
 1. **API client.** Add the calls to `frontend/src/api.ts`; poll state like the still-moments flow.
 2. **"Who?" button** next to 📍 in `MarksList.tsx`. Rows are fixed height, so it opens a dialog and does not grow the row.

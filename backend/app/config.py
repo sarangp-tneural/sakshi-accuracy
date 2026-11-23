@@ -36,6 +36,14 @@ class Settings(BaseSettings):
     snapshot_fail_s: int = 15  # the server failing this long in a row ends the picture feed
     snapshot_timeout_s: int = 3
     snapshot_max_bytes: int = 5_000_000
+    # finding the person behind a mark (app/vision): the ONNX model file lives in data_dir/models/ (scripts/export_person_model.py)
+    person_model: str = "yolo11n.onnx"
+    person_conf: float = 0.3
+    person_fps: float = 8.0
+    person_before_s: float = 1.5  # look this long before the mark (the mark is made after the person already passed)
+    person_after_s: float = 0.5
+    person_max_candidates: int = 3
+    person_threads: int = 2  # CPU threads for detection: the server also records and converts
     cors_origins: list[str] = ["http://localhost:5173"]
     celery_eager: bool = False  # tests run tasks inline
 

@@ -8,10 +8,10 @@ from celery import Celery
 from celery.signals import worker_ready
 from sqlalchemy import select
 
-from . import control, liveness, media, rtsp, stills
+from . import control, liveness, media, person_store, rtsp, stills
 from .config import settings
 from .db import SessionLocal
-from .models import Project, Video, now
+from .models import Mark, MarkingType, Project, Video, now
 from .storage import video_dir, video_path
 
 log = logging.getLogger(__name__)
@@ -20,7 +20,10 @@ celery.conf.task_always_eager = settings.celery_eager
 # Making playable copies is heavy. It has its own queue, served by a worker that does ONE at a time (see docs/DEPLOY.md),
 # so recordings never wait behind conversions and conversions never fight each other for the CPU.
 MEDIA_QUEUE = "media"
+# Looking for the person behind a mark is heavy too (an AI model on the CPU): one at a time, on its own queue.
+VISION_QUEUE = "vision"
 celery.conf.task_routes = {
+    "app.worker.detect_person": {"queue": VISION_QUEUE},
     "app.worker.process_upload": {"queue": MEDIA_QUEUE},
     "app.worker.finalize_recording": {"queue": MEDIA_QUEUE},
     "app.worker.convert_to_h264": {"queue": MEDIA_QUEUE},
@@ -224,6 +227,63 @@ def analyze_stills(video_id: int) -> None:
     except Exception:  # noqa: BLE001
         log.exception("could not analyse the still moments of video %s", video_id)
         control.stills_fail(video_id)
+
+
+_detector = None
+
+
+def get_detector():
+    """The person detector, loaded once per worker process (loading the model takes a moment)."""
+    global _detector
+    if _detector is None:
+        from .vision.detect import OnnxPersonDetector
+
+        _detector = OnnxPersonDetector(settings.data_dir / "models" / settings.person_model, conf=settings.person_conf,
+                                       threads=settings.person_threads)
+    return _detector
+
+
+@celery.task
+def detect_person(mark_id: int) -> None:
+    """Find the people around one mark and rank who it was (see app/vision). A sure answer is saved by itself; otherwise the
+    candidates wait for a person to choose. A failure here never touches the mark or the video."""
+    from .vision.pipeline import identify
+
+    if not control.person_running(mark_id):
+        return
+    with SessionLocal() as db:
+        m = db.get(Mark, mark_id)
+        v = db.get(Video, m.video_id) if m else None
+        if not m or not v or v.video_removed_at is not None or not v.playback_path or not v.lines:
+            control.person_clear(mark_id)
+            return
+        line = v.lines[0]
+        job = dict(playback=Path(v.playback_path), width=v.playback_width, height=v.playback_height,
+                   t=m.time_s, line=(line["x1"], line["y1"], line["x2"], line["y2"]), in_side=line.get("in_side"),
+                   direction=m.direction, pin=(m.x, m.y) if m.x is not None and m.y is not None else None)
+        video_id = v.id
+    try:
+        if not job["playback"].exists():
+            raise FileNotFoundError(job["playback"])
+        if not job["width"] or not job["height"]:  # an older video: the playable copy's size was never stored, so ask the file
+            from .vision.frames import probe_size
+
+            job["width"], job["height"] = probe_size(job["playback"])
+        found = identify(job.pop("playback"), job.pop("width"), job.pop("height"), job.pop("t"), job.pop("line"), job.pop("in_side"),
+                         job.pop("direction"), job.pop("pin"), get_detector(), fps=settings.person_fps,
+                         before=settings.person_before_s, after=settings.person_after_s, max_n=settings.person_max_candidates)
+        person_store.write_candidates(video_id, mark_id, found)
+        if found.candidates and found.confident:
+            with SessionLocal() as db:
+                m = db.get(Mark, mark_id)
+                v = db.get(Video, video_id)
+                if m and v:
+                    t = db.get(MarkingType, m.marking_type_id) if m.marking_type_id else None
+                    person_store.choose(db, m, v.project_id, v.name, t.label if t else None, 1, "auto")
+        control.person_clear(mark_id)
+    except Exception:  # noqa: BLE001
+        log.exception("could not find the person behind mark %s", mark_id)
+        control.person_fail(mark_id)
 
 
 REAP_DELAY_S = 8  # let the other workers answer before judging

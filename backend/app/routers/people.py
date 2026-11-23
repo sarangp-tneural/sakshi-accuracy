@@ -1,0 +1,151 @@
+"""The person behind a mark: ask for it, see the candidates, choose one, and look after the saved pictures."""
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .. import control, person_store, worker
+from ..db import get_db
+from ..deps import current_user, get_mark, get_person_crop, get_project, get_video
+from ..models import Mark, MarkingType, PersonCrop, Project, User, Video
+from ..schemas import PersonCandidateOut, PersonChoiceIn, PersonCropOut, PersonStateOut, VideoPeopleOut
+
+router = APIRouter(tags=["people"])
+
+
+def check_can_identify(project: Project, v: Video) -> None:
+    if not project.identify_people:
+        raise HTTPException(409, "Identifying people is turned off for this project")
+    if v.video_removed_at is not None:
+        raise HTTPException(410, "The video file was deleted")
+    if v.status not in ("ready", "partial") or not v.playback_path or not Path(v.playback_path).exists():
+        raise HTTPException(409, "Video is not ready")
+    if not v.lines:
+        raise HTTPException(409, "Draw a line on the video first (Lines)")
+
+
+def start_identify(mark_id: int) -> None:
+    control.person_start(mark_id)
+    worker.enqueue(worker.detect_person, mark_id)
+
+
+def state_of(db: Session, m: Mark) -> PersonStateOut:
+    data = person_store.read_candidates(m.video_id, m.id)
+    crop = person_store.crop_for_mark(db, m.id)
+    out = PersonStateOut(state="none")
+    if data:
+        out.confident = data.get("confident")
+        out.candidates = [PersonCandidateOut.model_validate(c) for c in data.get("candidates", [])]
+    if control.person_running(m.id):
+        out.state = "running"
+    elif crop:
+        out.state, out.person = "chosen", PersonCropOut.model_validate(crop)
+    elif data and data.get("candidates"):
+        out.state = "needs_choice"
+    elif control.person_failed(m.id):
+        out.state = "failed"
+    return out
+
+
+@router.get("/videos/{video_id}/people", response_model=VideoPeopleOut)
+def video_people(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    get_video(db, user, video_id)
+    crops = db.scalars(select(PersonCrop).where(PersonCrop.video_id == video_id).order_by(PersonCrop.time_s, PersonCrop.id)).all()
+    mark_ids = list(db.scalars(select(Mark.id).where(Mark.video_id == video_id).order_by(Mark.time_s)).all())
+    running = control.persons_running(mark_ids)
+    saved = {c.mark_id for c in crops}
+    needs = []
+    for mid in mark_ids:
+        if mid in running or mid in saved:
+            continue
+        data = person_store.read_candidates(video_id, mid)
+        if data and data.get("candidates"):
+            needs.append(mid)
+    return VideoPeopleOut(crops=[PersonCropOut.model_validate(c) for c in crops], needs_choice=needs,
+                          running=[m for m in mark_ids if m in running])
+
+
+@router.post("/marks/{mark_id}/person/detect", status_code=202, response_model=PersonStateOut)
+def detect(mark_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m = get_mark(db, user, mark_id)
+    v = get_video(db, user, m.video_id)
+    check_can_identify(get_project(db, user, v.project_id), v)
+    if not control.person_running(m.id):
+        start_identify(m.id)
+    return PersonStateOut(state="running")
+
+
+@router.get("/marks/{mark_id}/person", response_model=PersonStateOut)
+def person(mark_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return state_of(db, get_mark(db, user, mark_id))
+
+
+@router.put("/marks/{mark_id}/person", response_model=PersonStateOut)
+def choose(mark_id: int, body: PersonChoiceIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Keep one of the candidates as the person behind this mark (replaces an earlier choice)."""
+    m = get_mark(db, user, mark_id)
+    v = get_video(db, user, m.video_id)
+    label = db.get(MarkingType, m.marking_type_id).label if m.marking_type_id else None
+    try:
+        person_store.choose(db, m, v.project_id, v.name, label, body.rank, "reviewer")
+    except LookupError:
+        raise HTTPException(404, "No such candidate (it may have been replaced or removed with the video)")
+    return state_of(db, m)
+
+
+@router.delete("/marks/{mark_id}/person", status_code=204)
+def clear(mark_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Forget the chosen person (the candidates stay, so another can be chosen)."""
+    m = get_mark(db, user, mark_id)
+    crop = person_store.crop_for_mark(db, m.id)
+    if crop:
+        person_store.delete_crop(db, crop)
+
+
+@router.delete("/marks/{mark_id}/person/candidates", status_code=204)
+def dismiss(mark_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The reviewer said "none of these": the candidates go away, so the mark stops asking to be reviewed."""
+    m = get_mark(db, user, mark_id)
+    if control.person_running(m.id):
+        raise HTTPException(409, "Still looking; try again in a moment")
+    person_store.dismiss_candidates(m.video_id, m.id)
+
+
+@router.get("/marks/{mark_id}/person/candidates/{rank}.jpg")
+def candidate_image(mark_id: int, rank: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    m = get_mark(db, user, mark_id)
+    f = person_store.candidate_image(m.video_id, m.id, rank)
+    if not f.is_file():
+        raise HTTPException(404, "No such picture")
+    return FileResponse(f, media_type="image/jpeg")
+
+
+@router.get("/person-crops/{crop_id}/image")
+def crop_image(crop_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = get_person_crop(db, user, crop_id)
+    if not c.file or not Path(c.file).is_file():
+        raise HTTPException(404, "The picture file is missing")
+    return FileResponse(c.file, media_type="image/jpeg")
+
+
+@router.get("/projects/{project_id}/person-crops", response_model=list[PersonCropOut])
+def list_crops(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Every saved person picture of the project, including those whose video was deleted."""
+    get_project(db, user, project_id)
+    return db.scalars(select(PersonCrop).where(PersonCrop.project_id == project_id)
+                      .order_by(PersonCrop.video_id, PersonCrop.time_s, PersonCrop.id)).all()
+
+
+@router.delete("/person-crops/{crop_id}", status_code=204)
+def delete_crop(crop_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    person_store.delete_crop(db, get_person_crop(db, user, crop_id))
+
+
+@router.delete("/videos/{video_id}/person-crops", status_code=204)
+def delete_video_crops(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Delete the saved people pictures of one video (the video, its marks and the candidates are not touched)."""
+    get_video(db, user, video_id)
+    for c in db.scalars(select(PersonCrop).where(PersonCrop.video_id == video_id)).all():
+        person_store.delete_crop(db, c)

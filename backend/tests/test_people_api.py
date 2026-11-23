@@ -1,0 +1,245 @@
+"""The person behind a mark, end to end with a stub detector (no model) and a small generated clip."""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app import control, storage, worker
+from app.db import SessionLocal
+from app.models import PersonCrop, Video
+from tests.conftest import make_user
+from tests.test_marks_api import mk
+
+W, H = 160, 90
+LINE = {"id": "l1", "name": "Door", "x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 0.5, "color": "#ffcc00", "in_side": "right"}
+
+
+def walker_detector():
+    """A new stub per detection: one person walks down through the line (feet y 20 -> 87), another stands still inside."""
+    calls = {"n": 0}
+
+    def det(frame):
+        i = calls["n"]
+        calls["n"] += 1
+        fy = 20 + 4.5 * i
+        return [(75, fy - 20, 85, fy), (20, 62, 30, 82)]
+
+    return det
+
+
+@pytest.fixture
+def run_tasks(monkeypatch):
+    """Tasks run inline, and the detector is the stub."""
+    monkeypatch.setattr(worker, "enqueue", lambda task, mark_id: task.delay(mark_id))
+    monkeypatch.setattr(worker, "get_detector", walker_detector)
+
+
+def make_clip(path: Path):
+    subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", f"testsrc=size={W}x{H}:rate=10:duration=8",
+                    "-pix_fmt", "yuv420p", str(path)], check=True)
+
+
+def setup(client, auth, identify=True, line=True):
+    pid = client.post("/api/projects", json={"name": "p"}, headers=auth).json()["id"]
+    if identify:
+        assert client.patch(f"/api/projects/{pid}", json={"identify_people": True}, headers=auth).json()["identify_people"] is True
+    with SessionLocal() as db:
+        v = Video(project_id=pid, name="door.mp4", source="upload", status="ready", duration_s=8.0, width=W, height=H, fps=10.0,
+                  playback_width=W, playback_height=H, playback_fps=10.0)
+        db.add(v)
+        db.commit()
+        vid = v.id
+    folder = storage.video_dir(vid)
+    make_clip(folder / "playback.mp4")
+    with SessionLocal() as db:
+        db.get(Video, vid).playback_path = str(folder / "playback.mp4")
+        db.commit()
+    if line:
+        assert client.put(f"/api/videos/{vid}/lines", json={"lines": [LINE]}, headers=auth).status_code == 200
+    return pid, vid
+
+
+def crops_in_db():
+    with SessionLocal() as db:
+        return [(c.id, c.project_id, c.video_id, c.mark_id, c.file) for c in db.query(PersonCrop).all()]
+
+
+def test_switch_defaults_off_and_detect_is_refused_until_it_is_on(client, auth, run_tasks):
+    pid, vid = setup(client, auth, identify=False)
+    assert [p["identify_people"] for p in client.get("/api/projects", headers=auth).json() if p["id"] == pid] == [False]
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    assert crops_in_db() == [] and client.get(f"/api/marks/{m['id']}/person", headers=auth).json()["state"] == "none"
+    r = client.post(f"/api/marks/{m['id']}/person/detect", headers=auth)
+    assert r.status_code == 409 and "turned off" in r.json()["detail"]
+
+
+def test_refused_without_a_line_or_a_video_file(client, auth, run_tasks):
+    _, vid = setup(client, auth, line=False)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    assert client.post(f"/api/marks/{m['id']}/person/detect", headers=auth).status_code == 409
+    client.put(f"/api/videos/{vid}/lines", json={"lines": [LINE]}, headers=auth)
+    assert client.post(f"/api/marks/{m['id']}/person/detect", headers=auth).status_code == 202
+    assert client.delete(f"/api/videos/{vid}/file", headers=auth).status_code == 200
+    assert client.post(f"/api/marks/{m['id']}/person/detect", headers=auth).status_code == 410
+
+
+def test_a_sure_answer_is_saved_by_itself_and_served(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    token = auth["Authorization"].split()[1]
+    m = mk(client, auth, vid, 3.0, "Male IN").json()  # the person walks in; the mark says IN
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    assert s["state"] == "chosen" and s["confident"] is True and s["person"]["source"] == "auto" and s["person"]["overridden"] is False
+    assert s["candidates"][0]["reason"] == "crossing" and len(s["candidates"]) == 2  # the one who stands still is offered too
+    cid = s["person"]["id"]
+    r = client.get(f"/api/person-crops/{cid}/image?token={token}")
+    assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"
+    assert client.get(f"/api/marks/{m['id']}/person/candidates/2.jpg", headers=auth).status_code == 200
+    assert client.get(f"/api/marks/{m['id']}/person/candidates/9.jpg", headers=auth).status_code == 404
+    assert [x["person_crop_id"] for x in client.get(f"/api/videos/{vid}/marks", headers=auth).json()] == [cid]
+    assert s["person"]["video_name"] == "door.mp4" and s["person"]["marking_label"] == "Male IN" and s["person"]["direction"] == "in"
+    assert Path(crops_in_db()[0][4]).parent == storage.people_path(crops_in_db()[0][1])  # outside the video's folder
+
+
+def test_an_unsure_answer_waits_for_a_choice(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    m = mk(client, auth, vid, 3.0, "Male OUT").json()  # the person walks IN, but the mark says OUT: nobody crossed that way
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    assert s["state"] == "needs_choice" and s["confident"] is False and s["person"] is None and crops_in_db() == []
+    r = client.put(f"/api/marks/{m['id']}/person", json={"rank": 2}, headers=auth).json()
+    assert r["state"] == "chosen" and r["person"]["source"] == "reviewer" and r["person"]["overridden"] is True
+    r = client.put(f"/api/marks/{m['id']}/person", json={"rank": 1}, headers=auth).json()  # choosing again replaces it
+    assert r["person"]["overridden"] is False and len(crops_in_db()) == 1
+    assert client.put(f"/api/marks/{m['id']}/person", json={"rank": 7}, headers=auth).status_code == 404
+    assert client.put(f"/api/marks/{m['id']}/person", json={"rank": 0}, headers=auth).status_code == 422
+    assert client.delete(f"/api/marks/{m['id']}/person", headers=auth).status_code == 204
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    assert s["state"] == "needs_choice" and crops_in_db() == []  # the candidates stay, so another can be chosen
+
+
+def test_a_pinned_person_goes_first(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    client.put(f"/api/marks/{m['id']}/point", json={"x": 25 / W, "y": 70 / H}, headers=auth)  # on the one who stands still
+    client.post(f"/api/marks/{m['id']}/person/detect", headers=auth)
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    assert s["candidates"][0]["reason"] == "pin" and s["confident"] is False and s["state"] == "chosen"  # still the earlier auto choice
+
+
+def test_the_picture_outlives_its_mark_its_video_file_and_its_video_but_not_its_project(client, auth, run_tasks):
+    pid, vid = setup(client, auth)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    cid, _, _, _, f = crops_in_db()[0]
+    assert client.delete(f"/api/marks/{m['id']}", headers=auth).status_code == 204
+    assert crops_in_db()[0][3] is None and Path(f).is_file()
+    assert client.delete(f"/api/videos/{vid}/file", headers=auth).status_code == 200
+    assert Path(f).is_file()
+    assert client.delete(f"/api/videos/{vid}", headers=auth).status_code == 204
+    assert crops_in_db()[0][2] is None and Path(f).is_file()
+    listed = client.get(f"/api/projects/{pid}/person-crops", headers=auth).json()
+    assert [(c["id"], c["video_id"], c["mark_id"], c["video_name"]) for c in listed] == [(cid, None, None, "door.mp4")]
+    assert client.get(f"/api/person-crops/{cid}/image", headers=auth).status_code == 200
+    assert client.delete(f"/api/projects/{pid}", headers=auth).status_code == 204
+    assert crops_in_db() == [] and not Path(f).exists() and not storage.people_path(pid).exists()
+
+
+def test_pictures_are_deleted_on_purpose_one_by_one_or_per_video(client, auth, run_tasks):
+    pid, vid = setup(client, auth)
+    a = mk(client, auth, vid, 3.0, "Male IN").json()
+    b = mk(client, auth, vid, 3.2, "Female IN").json()
+    assert len(crops_in_db()) == 2
+    one = crops_in_db()[0]
+    assert client.delete(f"/api/person-crops/{one[0]}", headers=auth).status_code == 204
+    assert len(crops_in_db()) == 1 and not Path(one[4]).exists()
+    assert client.delete(f"/api/videos/{vid}/person-crops", headers=auth).status_code == 204
+    assert crops_in_db() == [] and client.get(f"/api/marks/{a['id']}/person", headers=auth).json()["state"] in ("needs_choice", "none")
+    assert len(client.get(f"/api/videos/{vid}/marks", headers=auth).json()) == 2
+
+
+def test_other_users_get_404_and_anonymous_401(client, auth, run_tasks):
+    pid, vid = setup(client, auth)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    cid = crops_in_db()[0][0]
+    other = make_user("other@x.com")[1]
+    for method, url in [("get", f"/api/marks/{m['id']}/person"), ("post", f"/api/marks/{m['id']}/person/detect"),
+                        ("delete", f"/api/marks/{m['id']}/person"), ("get", f"/api/person-crops/{cid}/image"),
+                        ("delete", f"/api/person-crops/{cid}"), ("get", f"/api/projects/{pid}/person-crops"),
+                        ("delete", f"/api/videos/{vid}/person-crops"), ("get", f"/api/marks/{m['id']}/person/candidates/1.jpg")]:
+        assert getattr(client, method)(url, headers=other).status_code == 404, (method, url)
+    assert client.put(f"/api/marks/{m['id']}/person", json={"rank": 1}, headers=other).status_code == 404
+    assert client.get(f"/api/marks/{m['id']}/person").status_code == 401
+    assert len(crops_in_db()) == 1
+
+
+def test_a_failing_detector_marks_it_failed_and_never_breaks_marking(client, auth, monkeypatch):
+    monkeypatch.setattr(worker, "enqueue", lambda task, mark_id: task.delay(mark_id))
+
+    def boom():
+        raise FileNotFoundError("no model")
+
+    monkeypatch.setattr(worker, "get_detector", boom)
+    _, vid = setup(client, auth)
+    r = mk(client, auth, vid, 3.0, "Male IN")
+    assert r.status_code == 201
+    s = client.get(f"/api/marks/{r.json()['id']}/person", headers=auth).json()
+    assert s["state"] == "failed" and crops_in_db() == []
+
+
+def test_redis_trouble_does_not_stop_a_mark_being_made(client, auth, monkeypatch):
+    _, vid = setup(client, auth)
+
+    def broken(_mark_id):
+        raise RuntimeError("redis is down")
+
+    monkeypatch.setattr(control, "person_start", broken)
+    assert mk(client, auth, vid, 3.0, "Male IN").status_code == 201
+
+
+def test_an_older_video_without_a_stored_playable_size_is_measured_from_the_file(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    with SessionLocal() as db:
+        v = db.get(Video, vid)
+        v.playback_width = v.playback_height = None
+        db.commit()
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    assert client.get(f"/api/marks/{m['id']}/person", headers=auth).json()["state"] == "chosen"
+
+
+def test_switch_off_means_nothing_runs_for_new_marks(client, auth, run_tasks):
+    _, vid = setup(client, auth, identify=False)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    assert crops_in_db() == [] and not control.person_running(m["id"])
+
+
+def test_video_people_in_one_request(client, auth, run_tasks, monkeypatch):
+    _, vid = setup(client, auth)
+    sure = mk(client, auth, vid, 3.0, "Male IN").json()      # saved by itself
+    unsure = mk(client, auth, vid, 3.5, "Male OUT").json()   # waits for a choice
+    r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
+    assert [c["mark_id"] for c in r["crops"]] == [sure["id"]] and r["needs_choice"] == [unsure["id"]] and r["running"] == []
+    assert r["crops"][0]["track"] and r["crops"][0]["box"]
+    control.person_start(unsure["id"])                       # now being looked at again
+    r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
+    assert r["running"] == [unsure["id"]] and r["needs_choice"] == []
+    control.person_clear(unsure["id"])
+    client.put(f"/api/marks/{unsure['id']}/person", json={"rank": 1}, headers=auth)
+    r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
+    assert len(r["crops"]) == 2 and r["needs_choice"] == []
+    other_vid = setup(client, auth)[1]                       # another video's people never leak in
+    assert client.get(f"/api/videos/{other_vid}/people", headers=auth).json() == {"crops": [], "needs_choice": [], "running": []}
+    assert client.get(f"/api/videos/{vid}/people", headers=make_user("o@x.com")[1]).status_code == 404
+    assert client.get(f"/api/videos/{vid}/people").status_code == 401
+
+
+def test_none_of_these_dismisses_the_candidates_but_keeps_a_chosen_person(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    unsure = mk(client, auth, vid, 3.0, "Male OUT").json()
+    sure = mk(client, auth, vid, 3.5, "Female IN").json()
+    assert client.get(f"/api/videos/{vid}/people", headers=auth).json()["needs_choice"] == [unsure["id"]]
+    assert client.delete(f"/api/marks/{unsure['id']}/person/candidates", headers=auth).status_code == 204
+    assert client.get(f"/api/videos/{vid}/people", headers=auth).json()["needs_choice"] == []
+    assert client.get(f"/api/marks/{unsure['id']}/person", headers=auth).json()["state"] == "none"
+    assert client.delete(f"/api/marks/{sure['id']}/person/candidates", headers=auth).status_code == 204  # the chosen one stays
+    assert client.get(f"/api/marks/{sure['id']}/person", headers=auth).json()["state"] == "chosen"
+    assert client.delete(f"/api/marks/{unsure['id']}/person/candidates", headers=make_user("o2@x.com")[1]).status_code == 404
+    control.person_start(unsure["id"])
+    assert client.delete(f"/api/marks/{unsure['id']}/person/candidates", headers=auth).status_code == 409

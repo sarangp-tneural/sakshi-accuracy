@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, streamUrl, type Mark, type MarkingType, type Roi, type Video } from "../api";
+import { api, streamUrl, type Mark, type MarkingType, type PersonState, type Roi, type Video, type VideoPeople } from "../api";
 import { useSettings } from "../SettingsContext";
 import { SPEEDS } from "../keys/registry";
 import { countMarks, markingIdOf, markLabel, typesById, withMarkingKeys } from "../lib/markings";
@@ -10,6 +10,7 @@ import { markTime } from "../lib/reaction";
 import type { VirtualLine } from "../lib/lines";
 import { fmtTime } from "../lib/format";
 import { nearestIndex } from "../lib/nearest";
+import { nextToReview, personNote, pollNeeded, reviewList } from "../lib/person";
 import { nextKept, prevKept, stillSpans, type Keyframes, type StillsState } from "../lib/stills";
 import { shouldRefocus, useShortcutsPaused } from "../lib/useShortcutState";
 import { useTick } from "../lib/useTick";
@@ -30,6 +31,8 @@ import ExportDialog from "../components/ExportDialog";
 import ImportMarkingsDialog from "../components/ImportMarkingsDialog";
 import VideoUnavailable from "../components/VideoUnavailable";
 import LinesPanel from "../components/lines/LinesPanel";
+import PeopleDialog from "../components/PeopleDialog";
+import type { PersonBoxData } from "../components/PersonOverlay";
 
 type LocalMark = Mark & { pending?: boolean };
 let tempId = -1;
@@ -79,6 +82,23 @@ export default function Count() {
   const [editRoi, setEditRoi] = useState(false);
   const [stillMomentsOn, setStillMomentsOn] = useState(false); // the project setting: is Find / Skip still moments offered at all?
   const [stillsKey, setStillsKey] = useState(0); // bump to fetch the index again (it is redone after the focus area changes)
+  // who was it? (project switch "Identify people"): the computer finds the person behind each mark, the reviewer confirms when it is unsure
+  const [identifyOn, setIdentifyOn] = useState(false);
+  const identifyRef = useRef(false); identifyRef.current = identifyOn;
+  const [people, setPeople] = useState<VideoPeople>({ crops: [], needs_choice: [], running: [] });
+  const [peopleKey, setPeopleKey] = useState(0); // bump to ask the server again
+  const lastMarkAt = useRef<number | null>(null);
+  const [showPeopleBoxes, setShowPeopleBoxes] = useState(() => { try { return localStorage.getItem("sv_people") !== "0"; } catch { return true; } });
+  const [showPeople, setShowPeople] = useState(false); // the People dialog
+  const [whoFor, setWhoFor] = useState<number | null>(null); // the mark whose person is being chosen
+  const [whoState, setWhoState] = useState<PersonState | null>(null);
+  const [whoBusy, setWhoBusy] = useState(false);
+  const cropByMark = useMemo(() => new Map(people.crops.filter((c) => c.mark_id !== null).map((c) => [c.mark_id as number, c.id])), [people.crops]);
+  const needSet = useMemo(() => new Set(people.needs_choice), [people.needs_choice]);
+  const runSet = useMemo(() => new Set(people.running), [people.running]);
+  const personBoxes = useMemo<PersonBoxData[]>(() => (showPeopleBoxes
+    ? people.crops.filter((c) => c.mark_id !== null && c.track.length > 0).map((c) => ({ markId: c.mark_id as number, label: "✓ " + (c.marking_label ?? ""), track: c.track }))
+    : []), [people.crops, showPeopleBoxes]);
   const [selectedLineId, setSelectedLineId] = useState<string | null>(null);
   const [linesSaving, setLinesSaving] = useState<"idle" | "saving" | "error">("idle");
   const pendingLines = useRef<VirtualLine[] | null>(null);
@@ -131,7 +151,7 @@ export default function Count() {
     setLoad("loading");
     Promise.all([api.video(id), api.marks(id)])
       .then(async ([v, m]) => { setTypes(await api.markingTypes(v.project_id)); return [v, m] as const; })
-      .then(([v, m]) => { setVideo(v); setLines(v.lines ?? []); setRoi(v.roi ?? null); setMarks(m); setDuration(v.duration_s ?? 0); setLoad("ok"); api.projects().then((ps) => { const pr = ps.find((p) => p.id === v.project_id); setProjectName(pr?.name ?? ""); setStillMomentsOn(!!pr?.still_moments); }).catch(() => {}); })
+      .then(([v, m]) => { setVideo(v); setLines(v.lines ?? []); setRoi(v.roi ?? null); setMarks(m); setDuration(v.duration_s ?? 0); setLoad("ok"); api.projects().then((ps) => { const pr = ps.find((p) => p.id === v.project_id); setProjectName(pr?.name ?? ""); setStillMomentsOn(!!pr?.still_moments); setIdentifyOn(!!pr?.identify_people); }).catch(() => {}); })
       .catch((e) => { setLoadErr(e.message); setLoad("error"); });
   }, [id]);
   useEffect(fetchAll, [fetchAll]);
@@ -174,6 +194,7 @@ export default function Count() {
         const saved = await api.addMark(id, { time_s: t, marking_type_id: typeId });
         setMarks((m) => m.map((x) => (x.id === tmp.id ? saved : x)));
         setVersion((x) => x + 1);
+        if (identifyRef.current) { lastMarkAt.current = Date.now(); setPeopleKey((k) => k + 1); } // the computer starts looking: watch for the answer
       } catch (e) {
         setMarks((m) => m.filter((x) => x.id !== tmp.id));
         throw e;
@@ -259,7 +280,7 @@ export default function Count() {
 
   // single global key handler; reads current bindings from the ref so rebinding applies immediately
   useEffect(() => {
-    if (noVideo) return; // counting and playback keys need a video
+    if (noVideo || showPeople) return; // counting and playback keys need a video, and do nothing under the People dialog
     const onKey = (e: KeyboardEvent) => {
       const d = decideKey(e, withMarkingKeys(S.current.key_bindings, T.current), { capturing: capture.active, repeatable: HOLD_TO_REPEAT });
       if (d.type === "ignore") return;
@@ -277,7 +298,7 @@ export default function Count() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [addMark, setSpeed, togglePlay, undo, jumpBack, step, noVideo]);
+  }, [addMark, setSpeed, togglePlay, undo, jumpBack, step, noVideo, showPeople]);
 
   useEffect(() => () => clearTimeout(slowTimer.current), []);
 
@@ -309,7 +330,7 @@ export default function Count() {
   }, [enqueue, toast, id]);
 
   const seekTo = useCallback((m: LocalMark) => { setSelectedId(m.id); if (vref.current) vref.current.currentTime = m.time_s; }, []);
-  const timelineMarks = useMemo<TimelineMark[]>(() => byTime.map((m) => ({ id: m.id, time_s: m.time_s, direction: m.direction, color: (m.marking_type_id !== null ? byType.get(m.marking_type_id)?.color : null) ?? null, label: markLabel(m, byType), hasPoint: m.x !== null && m.y !== null })), [byTime, byType]);
+  const timelineMarks = useMemo<TimelineMark[]>(() => byTime.map((m) => ({ id: m.id, time_s: m.time_s, direction: m.direction, color: (m.marking_type_id !== null ? byType.get(m.marking_type_id)?.color : null) ?? null, label: markLabel(m, byType), hasPoint: m.x !== null && m.y !== null, personCropId: cropByMark.get(m.id) ?? null, needsChoice: identifyOn && needSet.has(m.id) })), [byTime, byType, cropByMark, needSet, identifyOn]);
   const pointMarks = useMemo<PointMark[]>(() => byTime.filter((m) => m.x !== null && m.y !== null).map((m) => ({ id: m.id, time_s: m.time_s, direction: m.direction, color: (m.marking_type_id !== null ? byType.get(m.marking_type_id)?.color : null) ?? null, label: markLabel(m, byType), x: m.x!, y: m.y! })), [byTime, byType]);
 
   // ---- points: pause on the mark's frame, click the picture ----
@@ -317,7 +338,7 @@ export default function Count() {
     if (m.id < 0) return;
     const v = vref.current; if (!v) return;
     v.pause(); stopAt.current = null; v.currentTime = m.time_s;
-    setSelectedId(m.id); setPickFor(m.id);
+    setSelectedId(m.id); setPickFor(m.id); setWhoFor(null);
     setTimeout(focusStage, 0);
   }, [focusStage]);
   useEffect(() => {
@@ -358,6 +379,58 @@ export default function Count() {
     const v = vref.current;
     if (v && stopAt.current !== null && v.currentTime >= stopAt.current) { stopAt.current = null; v.pause(); }
   }, 50);
+  // ---- who was it? ----
+  useEffect(() => { // ask what the computer found; keep asking only while it is looking, or just after a mark was made
+    let alive = true, timer: number | undefined;
+    const poll = () => api.videoPeople(id).then((p) => {
+      if (!alive) return;
+      setPeople(p);
+      if (identifyRef.current && pollNeeded(p.running, lastMarkAt.current, Date.now())) timer = window.setTimeout(poll, 3000);
+    }, () => { /* the feature just stays quiet */ });
+    poll();
+    return () => { alive = false; window.clearTimeout(timer); };
+  }, [id, peopleKey, identifyOn]);
+  const startWho = useCallback((m: LocalMark) => {
+    if (m.id < 0) return;
+    const v = vref.current;
+    if (v) { v.pause(); stopAt.current = null; v.currentTime = m.time_s; }
+    setSelectedId(m.id); setPickFor(null); setWhoFor(m.id); setWhoState(null);
+    setTimeout(focusStage, 0);
+    api.person(m.id).then(async (s) => {
+      if (s.state === "failed" || (s.state === "none" && s.confident === null)) { // never looked at, or it failed: look now
+        try { await api.detectPerson(m.id); setWhoState({ state: "running", confident: null, candidates: [], person: null }); lastMarkAt.current = Date.now(); setPeopleKey((k) => k + 1); }
+        catch (e) { toast.error(e); setWhoFor(null); }
+        return;
+      }
+      setWhoState(s);
+    }).catch((e) => { toast.error(e); setWhoFor(null); });
+  }, [focusStage, toast]);
+  useEffect(() => { // while it is looking for the mark being reviewed, ask again soon
+    if (whoFor === null || whoState?.state !== "running") return;
+    let alive = true;
+    const t = window.setTimeout(() => api.person(whoFor).then((s) => { if (alive) { setWhoState(s); if (s.state !== "running") setPeopleKey((k) => k + 1); } }, () => {}), 1200);
+    return () => { alive = false; window.clearTimeout(t); };
+  }, [whoFor, whoState]);
+  useEffect(() => {
+    if (whoFor === null) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { setWhoFor(null); setTimeout(focusStage, 0); } };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [whoFor, focusStage]);
+  const choosePersonRank = useCallback((rank: number) => {
+    if (whoFor === null || whoBusy) return;
+    setWhoBusy(true);
+    api.choosePerson(whoFor, rank).then(() => { toast.success("Person saved"); setWhoFor(null); setPeopleKey((k) => k + 1); })
+      .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
+  }, [whoFor, whoBusy, toast, focusStage]);
+  const nonePerson = useCallback(() => {
+    if (whoFor === null || whoBusy) return;
+    const mid = whoFor, had = cropByMark.has(mid);
+    setWhoBusy(true);
+    (had ? api.clearPerson(mid) : Promise.resolve()).then(() => api.dismissPerson(mid)).then(() => { setWhoFor(null); setPeopleKey((k) => k + 1); })
+      .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
+  }, [whoFor, whoBusy, cropByMark, toast, focusStage]);
+  const reviewIds = useMemo(() => reviewList(marks, people.needs_choice), [marks, people.needs_choice]);
   const refocus = (e: React.SyntheticEvent) => { if (shouldRefocus(e.target)) setTimeout(focusStage, 0); };
 
   if (load === "loading") return <main className="page"><Spinner /> Loading video…</main>;
@@ -393,6 +466,14 @@ export default function Count() {
                 {!noVideo && <Button size="sm" variant="ghost" aria-pressed={showPoints} title="Show points on the video"
                   onClick={() => setShowPoints((p) => { try { localStorage.setItem("sv_points", p ? "0" : "1"); } catch { /* ignore */ } return !p; })}>
                   <span aria-hidden>📍</span><span className="tl-label"> Points</span></Button>}
+                {!noVideo && people.crops.length > 0 && <Button size="sm" variant="ghost" aria-pressed={showPeopleBoxes} title="Show a box around the person behind each mark while it plays"
+                  onClick={() => setShowPeopleBoxes((p) => { try { localStorage.setItem("sv_people", p ? "0" : "1"); } catch { /* ignore */ } return !p; })}>
+                  <span aria-hidden>🟩</span><span className="tl-label"> Boxes</span></Button>}
+                {(identifyOn || people.crops.length > 0) && <Button size="sm" variant="ghost" title="Saved pictures of the people behind the marks" onClick={() => setShowPeople(true)}>
+                  <span aria-hidden>👤</span><span className="tl-label"> People ({people.crops.length})</span></Button>}
+                {!noVideo && identifyOn && reviewIds.length > 0 && <Button size="sm" title="The computer was not sure who these marks were about: step through them"
+                  onClick={() => { const next = nextToReview(reviewIds, whoFor), m = marks.find((x) => x.id === next); if (m) startWho(m); }}>
+                  <span aria-hidden>👤</span> {reviewIds.length} to review</Button>}
                 {!noVideo && stillMomentsOn && stillsState === "ready" && <Button size="sm" variant="ghost" aria-pressed={skipStills}
                   title="Left/Right and playback jump between moments where something changes (the original video is not changed)"
                   onClick={() => { setSkipStills((s) => { try { localStorage.setItem("sv_skipstills", s ? "0" : "1"); } catch { /* ignore */ } return !s; }); setTimeout(focusStage, 0); }}>
@@ -427,6 +508,9 @@ export default function Count() {
             roi={roi} editRoi={editRoi && stillMomentsOn && pickFor === null} onRoiChange={changeRoi}
             lines={lines} editLines={editLines && pickFor === null} selectedLineId={selectedLineId} onSelectLine={setSelectedLineId} onLinesChange={changeLines}
             onPick={placePoint} onToggle={togglePlay}
+            people={personBoxes} review={whoFor === null ? null : { markId: whoFor, candidates: whoState?.candidates ?? [] }}
+            reviewNote={whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…"}
+            reviewBusy={whoBusy} onChoosePerson={choosePersonRank} onNonePerson={nonePerson} onCancelReview={() => { setWhoFor(null); setTimeout(focusStage, 0); }}
             onLoadedMetadata={(v) => { if (v.duration) setDuration(v.duration); }}
             onPlay={() => setPlaying(true)} onPause={() => { stopAt.current = null; setPlaying(false); }}>
             <Popup ref={popup} />
@@ -461,18 +545,20 @@ export default function Count() {
           <section className="card marks">
             <h3>Marks ({marks.length}) <span className="small muted">newest first</span></h3>
             <MarksList marks={marks} types={types} currentId={nearestId} selectedId={selectedId} pickingId={pickFor}
-              onSeek={seekTo} onPatch={patchMark} onDelete={removeMark} onPlacePoint={startPick} onClearPoint={clearPoint} onReplay={replay} onDone={focusStage} noVideo={noVideo} />
+              onSeek={seekTo} onPatch={patchMark} onDelete={removeMark} onPlacePoint={startPick} onClearPoint={clearPoint} onReplay={replay} onDone={focusStage} noVideo={noVideo}
+              people={identifyOn || people.crops.length > 0 ? { cropByMark, needs: needSet, running: runSet, onWho: startWho } : undefined} />
           </section>
           {!noVideo && <Legend bindings={settings.key_bindings} types={types} />}
         </aside>
 
-        {showSettings && <SettingsDrawer projectId={video.project_id} onMarkingsChange={setTypes} onStillMomentsChange={setStillMomentsOn} onClose={() => { setShowSettings(false); setTimeout(focusStage, 0); }} />}
+        {showSettings && <SettingsDrawer projectId={video.project_id} onMarkingsChange={setTypes} onStillMomentsChange={setStillMomentsOn} onIdentifyPeopleChange={setIdentifyOn} onClose={() => { setShowSettings(false); setTimeout(focusStage, 0); }} />}
       </div>
 
       <div className="result-wrap">
         <SakshiComparison videoId={id} types={types} marksVersion={version} onExport={() => setShowExport(true)} onSaved={() => setResultVersion((x) => x + 1)} />
         <EvaluationPanel videoId={id} version={version + resultVersion} />
       </div>
+      {showPeople && <PeopleDialog projectId={video.project_id} videoId={id} onClose={() => { setShowPeople(false); setTimeout(focusStage, 0); }} onChanged={() => setPeopleKey((k) => k + 1)} />}
       {showFiles && <ExportDialog mode="files" videoId={id} videoName={video.name} onClose={() => { setShowFiles(false); setTimeout(focusStage, 0); }} />}
       {showExport && <ExportDialog mode="report" videoId={id} videoName={video.name} onClose={() => { setShowExport(false); setTimeout(focusStage, 0); }} />}
       {showImport && <ImportMarkingsDialog videoId={id} videoName={video.name} onClose={() => { setShowImport(false); setTimeout(focusStage, 0); }} onImported={() => { Promise.all([api.video(id), api.marks(id)]).then(async ([v, m]) => { setTypes(await api.markingTypes(v.project_id)); setVideo(v); setLines(v.lines ?? []); setRoi(v.roi ?? null); setMarks(m); setVersion((x) => x + 1); }).catch((e) => toast.error(e)); }} />}

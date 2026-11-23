@@ -144,3 +144,61 @@ def queued_video_ids(queue: str = "celery") -> set[int]:
         if h.get("task") in RECORDING_TASKS and (vid := video_id_from_args(h.get("argsrepr"))) is not None:
             out.add(vid)
     return out
+
+
+# --- "who is this?": a flag while the person behind one mark is being looked for (same idea as the still moments) ---
+PERSON_TTL_S = 600
+PERSON_FAILED_TTL_S = 600
+
+
+def _person_key(mark_id: int) -> str:
+    return f"sv:person:{mark_id}"
+
+
+def _person_failed_key(mark_id: int) -> str:
+    return f"sv:person:failed:{mark_id}"
+
+
+def person_start(mark_id: int) -> None:
+    _r().set(_person_key(mark_id), "1", ex=PERSON_TTL_S)
+    _r().delete(_person_failed_key(mark_id))
+
+
+def person_running(mark_id: int) -> bool:
+    try:
+        return bool(_r().exists(_person_key(mark_id)))
+    except redis.RedisError:
+        return True
+
+
+def persons_running(mark_ids: list[int]) -> set[int]:
+    """Which of these marks are being looked at right now (one Redis call)."""
+    if not mark_ids:
+        return set()
+    try:
+        flags = _r().mget([_person_key(i) for i in mark_ids])
+    except redis.RedisError:
+        return set()
+    return {i for i, f in zip(mark_ids, flags) if f}
+
+
+def person_clear(mark_id: int) -> None:
+    try:
+        _r().delete(_person_key(mark_id))
+    except redis.RedisError:
+        pass
+
+
+def person_fail(mark_id: int) -> None:
+    try:
+        _r().delete(_person_key(mark_id))
+        _r().set(_person_failed_key(mark_id), "1", ex=PERSON_FAILED_TTL_S)
+    except redis.RedisError:
+        pass
+
+
+def person_failed(mark_id: int) -> bool:
+    try:
+        return bool(_r().exists(_person_failed_key(mark_id)))
+    except redis.RedisError:
+        return False

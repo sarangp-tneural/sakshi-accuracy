@@ -37,7 +37,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 const body = (b: unknown) => JSON.stringify(b);
 
 export interface Project {
-  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean;
+  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean;
   video_count: number; recording_count: number; connecting_count: number; processing_count: number; failed_count: number; camera_count: number;
   mark_total: number; mark_in: number; mark_out: number; compared_count: number; total_duration_s: number; last_activity_at: string | null;
 }
@@ -63,7 +63,16 @@ export interface MarkingType {
   sort_order: number; archived: boolean; mark_count: number;
 }
 export type MarkingTypeFields = { label: string; direction: "in" | "out" | null; key_code: string; color: string | null };
-export interface Mark { id: number; video_id: number; time_s: number; direction: "in" | "out" | null; marking_type_id: number | null; x: number | null; y: number | null }
+export interface Mark { id: number; video_id: number; time_s: number; direction: "in" | "out" | null; marking_type_id: number | null; x: number | null; y: number | null; person_crop_id?: number | null }
+/** One person the computer found around a mark. box and track are normalised 0..1 (track rows are [t, x1, y1, x2, y2]). */
+export interface PersonCandidate { rank: number; reason: "pin" | "crossing" | "nearest"; t: number; dist_px: number | null; box: number[]; track: number[][] }
+export interface PersonCrop {
+  id: number; project_id: number; video_id: number | null; mark_id: number | null; video_name: string; time_s: number;
+  direction: "in" | "out" | null; marking_label: string | null; box: number[]; track: number[][]; source: "auto" | "reviewer"; overridden: boolean; created_at: string;
+}
+export type PersonStateName = "none" | "running" | "failed" | "needs_choice" | "chosen";
+export interface PersonState { state: PersonStateName; confident: boolean | null; candidates: PersonCandidate[]; person: PersonCrop | null }
+export interface VideoPeople { crops: PersonCrop[]; needs_choice: number[]; running: number[] }
 export type MarkFields = Pick<Mark, "time_s"> & { marking_type_id: number };
 export interface Camera {
   id: number; project_id: number; name: string; rtsp_url_masked: string; default_minutes: number; created_at: string;
@@ -130,7 +139,7 @@ export const api = {
   me: () => req<{ id: number; email: string }>("/auth/me"),
   login: (email: string, password: string) => req<{ token: string }>("/auth/login", { method: "POST", body: body({ email, password }) }),
   projects: () => req<Project[]>("/projects"),
-  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
+  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
   deleteProject: (id: number) => req<void>(`/projects/${id}`, { method: "DELETE" }),
   createProject: (name: string) => req<Project>("/projects", { method: "POST", body: body({ name }) }),
   videos: (pid: number, params: URLSearchParams, signal?: AbortSignal) => req<VideoList>(`/projects/${pid}/videos?${params.toString()}`, { signal }),
@@ -172,6 +181,15 @@ export const api = {
   deleteMark: (id: number) => req<void>(`/marks/${id}`, { method: "DELETE" }),
   importMarkings: (vid: number, mode: "append" | "replace", data: MarkingsFile) =>
     req<{ imported: number; skipped: number; created_types: string[] }>(`/videos/${vid}/marks/import`, { method: "POST", body: body({ mode, data }) }),
+  videoPeople: (vid: number) => req<VideoPeople>(`/videos/${vid}/people`),
+  person: (markId: number) => req<PersonState>(`/marks/${markId}/person`),
+  detectPerson: (markId: number) => req<PersonState>(`/marks/${markId}/person/detect`, { method: "POST" }),
+  choosePerson: (markId: number, rank: number) => req<PersonState>(`/marks/${markId}/person`, { method: "PUT", body: body({ rank }) }),
+  clearPerson: (markId: number) => req<void>(`/marks/${markId}/person`, { method: "DELETE" }),
+  dismissPerson: (markId: number) => req<void>(`/marks/${markId}/person/candidates`, { method: "DELETE" }),
+  projectPersonCrops: (pid: number) => req<PersonCrop[]>(`/projects/${pid}/person-crops`),
+  deletePersonCrop: (id: number) => req<void>(`/person-crops/${id}`, { method: "DELETE" }),
+  deleteVideoPersonCrops: (vid: number) => req<void>(`/videos/${vid}/person-crops`, { method: "DELETE" }),
   undo: (vid: number) => req<Mark>(`/videos/${vid}/marks/last`, { method: "DELETE" }),
   sakshi: (vid: number) => req<Sakshi>(`/videos/${vid}/sakshi`),
   putSakshi: (vid: number, s: Sakshi) => req<Sakshi>(`/videos/${vid}/sakshi`, { method: "PUT", body: body(s) }),
@@ -259,6 +277,10 @@ export async function downloadMarkings(id: number): Promise<void> {
 export const downloadVideoUrl = (id: number, kind: "original" | "playback") => `/api/videos/${id}/download?kind=${kind}&token=${getToken()}`;
 
 export const downloadBundleUrl = (id: number, kind: "original" | "playback") => `/api/videos/${id}/bundle.zip?kind=${kind}&token=${getToken()}`;
+
+/** Pictures for <img src>: the token goes in the link, like the video stream. */
+export const personCropUrl = (id: number) => `/api/person-crops/${id}/image?token=${getToken()}`;
+export const personCandidateUrl = (markId: number, rank: number) => `/api/marks/${markId}/person/candidates/${rank}.jpg?token=${getToken()}`;
 
 export const streamUrl = (id: number) => `/api/videos/${id}/stream?token=${getToken()}`;
 export const exportUrl = (id: number, kind: "csv" | "xlsx") => `/api/videos/${id}/export.${kind}?token=${getToken()}`;

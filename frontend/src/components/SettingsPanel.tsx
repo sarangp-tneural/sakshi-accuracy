@@ -11,7 +11,7 @@ import { useToast } from "./ui/Toast";
 function setCapture(on: boolean) { capture.active = on; window.dispatchEvent(new Event("sv-capture")); }
 
 /** Used both in the Project > Settings tab and in the Count-screen drawer. */
-export default function SettingsPanel({ projectId, onMarkingsChange, onStillMomentsChange }: { projectId?: number; onMarkingsChange?: (t: MarkingType[]) => void; onStillMomentsChange?: (on: boolean) => void }) {
+export default function SettingsPanel({ projectId, onMarkingsChange, onStillMomentsChange, onIdentifyPeopleChange }: { projectId?: number; onMarkingsChange?: (t: MarkingType[]) => void; onStillMomentsChange?: (on: boolean) => void; onIdentifyPeopleChange?: (on: boolean) => void }) {
   const { settings, update, reset } = useSettings();
   const toast = useToast();
   const [capturing, setCapturing] = useState<string | null>(null);
@@ -23,6 +23,7 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
   const b = settings.key_bindings;
   const [stillMoments, setStillMoments] = useState<boolean | null>(null); // null while loading
   const [keepFormat, setKeepFormat] = useState<boolean | null>(null); // null while loading
+  const [identifyPeople, setIdentifyPeople] = useState<boolean | null>(null); // null while loading
   useEffect(() => {
     if (projectId === undefined) return;
     let alive = true;
@@ -31,6 +32,7 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
       const p = ps.find((x) => x.id === projectId);
       setStillMoments(p?.still_moments ?? false);
       setKeepFormat(p?.keep_format ?? true);
+      setIdentifyPeople(p?.identify_people ?? false);
     }, () => {});
     return () => { alive = false; };
   }, [projectId]);
@@ -40,6 +42,13 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
     setKeepFormat(on);
     api.updateProject(projectId, { keep_format: on }).then(() => toast.success(on ? "Videos keep the stream's own format" : "Videos are converted to H.264"))
       .catch((e) => { setKeepFormat(prev); toast.error(e); });
+  };
+  const chooseIdentifyPeople = (on: boolean) => {
+    if (projectId === undefined || on === identifyPeople) return;
+    const prev = identifyPeople;
+    setIdentifyPeople(on);
+    api.updateProject(projectId, { identify_people: on }).then(() => { onIdentifyPeopleChange?.(on); toast.success(on ? "Identify people turned on" : "Identify people turned off"); })
+      .catch((e) => { setIdentifyPeople(prev); toast.error(e); });
   };
   const chooseStillMoments = (on: boolean) => {
     if (projectId === undefined || on === stillMoments) return;
@@ -98,6 +107,16 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
             <label className="switch"><input type="radio" name="still-moments" disabled={stillMoments === null} checked={stillMoments === true} onChange={() => chooseStillMoments(true)} /> On</label>
           </div>
           <span className="hint">On: each video of this project gets a Find still moments button. It looks through the video once, so Left/Right and playback can skip the quiet parts. Off hides it; nothing already found is deleted.</span>
+        </section>
+      )}
+      {projectId !== undefined && (
+        <section className="stack">
+          <h3 id="people-h">Identify people</h3>
+          <div role="radiogroup" aria-labelledby="people-h" className="stack">
+            <label className="switch"><input type="radio" name="identify-people" disabled={identifyPeople === null} checked={identifyPeople === false} onChange={() => chooseIdentifyPeople(false)} /> Off</label>
+            <label className="switch"><input type="radio" name="identify-people" disabled={identifyPeople === null} checked={identifyPeople === true} onChange={() => chooseIdentifyPeople(true)} /> On</label>
+          </div>
+          <span className="hint">On: each new mark is matched in the background to the person behind it, using the video's line (draw one with Lines and set which side is IN). A sure match is saved by itself; otherwise you click the right person on the video. Pictures of people are kept even if the video is deleted, until you delete them (People button). Off: nothing new is looked for; saved pictures stay.</span>
         </section>
       )}
       <section className="stack">

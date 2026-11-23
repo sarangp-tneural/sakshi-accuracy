@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Mark, MarkingType } from "../api";
+import { personCropUrl, type Mark, type MarkingType } from "../api";
 import { fmtTime } from "../lib/format";
 import { newestFirst } from "../lib/ticks";
 import { visibleRange } from "../lib/virtual";
@@ -24,10 +24,12 @@ interface Props {
   onReplay: (m: M) => void;
   onDone: () => void; // hand focus back to the player
   noVideo?: boolean; // the video file was deleted: no jumping, replaying or placing points
+  /** "Identify people" is on: a picture of the person behind each mark, and a Who? button. Left out when it is off. */
+  people?: { cropByMark: Map<number, number>; needs: Set<number>; running: Set<number>; onWho: (m: M) => void };
 }
 
 /** Windowed list: only the visible rows exist in the DOM, so 5,000 marks stay fast. */
-function MarksList({ marks, types, currentId, selectedId, pickingId, onSeek, onPatch, onDelete, onPlacePoint, onClearPoint, onReplay, onDone, noVideo = false }: Props) {
+function MarksList({ marks, types, currentId, selectedId, pickingId, onSeek, onPatch, onDelete, onPlacePoint, onClearPoint, onReplay, onDone, noVideo = false, people }: Props) {
   const sorted = useMemo(() => newestFirst(marks), [marks]);
   const box = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
@@ -65,6 +67,7 @@ function MarksList({ marks, types, currentId, selectedId, pickingId, onSeek, onP
         {sorted.slice(start, end).map((m, i) => (
           <MarkRow key={m.id} m={m} types={types} type={m.marking_type_id === null ? undefined : byId.get(m.marking_type_id)} top={(start + i) * ROW_H} current={m.id === currentId} selected={m.id === selectedId} picking={m.id === pickingId}
             editing={editing === m.id} noVideo={noVideo}
+            cropId={people?.cropByMark.get(m.id) ?? null} needsChoice={!!people?.needs.has(m.id)} looking={!!people?.running.has(m.id)} onWho={people?.onWho}
             onEdit={() => setEditing(m.id)}
             onCancel={() => { setEditing(null); onDone(); }}
             onSave={(p) => { setEditing(null); onPatch(m, p); onDone(); }}
@@ -77,12 +80,13 @@ function MarksList({ marks, types, currentId, selectedId, pickingId, onSeek, onP
 
 interface RowProps {
   m: M; types: MarkingType[]; type: MarkingType | undefined; top: number; current: boolean; selected: boolean; picking: boolean; editing: boolean; noVideo: boolean;
+  cropId: number | null; needsChoice: boolean; looking: boolean; onWho?: (m: M) => void;
   onEdit: () => void; onCancel: () => void; onSave: (p: MarkPatch) => void;
   onSeek: Props["onSeek"]; onPatch: Props["onPatch"]; onDelete: Props["onDelete"];
   onPlacePoint: Props["onPlacePoint"]; onClearPoint: Props["onClearPoint"]; onReplay: Props["onReplay"];
 }
 
-const MarkRow = memo(function MarkRow({ m, types, type, top, current, selected, picking, editing, noVideo, onEdit, onCancel, onSave, onSeek, onPatch, onDelete, onPlacePoint, onClearPoint, onReplay }: RowProps) {
+const MarkRow = memo(function MarkRow({ m, types, type, top, current, selected, picking, editing, noVideo, cropId, needsChoice, looking, onWho, onEdit, onCancel, onSave, onSeek, onPatch, onDelete, onPlacePoint, onClearPoint, onReplay }: RowProps) {
   const [typeId, setTypeId] = useState<number | null>(m.marking_type_id);
   const [t, setT] = useState(m.time_s.toFixed(2));
   const tNum = Number(t);
@@ -111,11 +115,15 @@ const MarkRow = memo(function MarkRow({ m, types, type, top, current, selected, 
       {noVideo ? <span className="num">{fmtTime(m.time_s)}</span> : <button className="seeklink num" onClick={() => onSeek(m)} title="Jump to this mark">{fmtTime(m.time_s)}</button>}
       <MarkBadge type={type} />
       {hasPoint && <span className="pin" title="Has a point on the picture" aria-label="Has a point">📍</span>}
+      {cropId !== null && <img className="pcrop" src={personCropUrl(cropId)} alt="The person behind this mark" loading="lazy" />}
+      {needsChoice && <button className="pchip" onClick={() => onWho?.(m)} title="The computer is not sure who this was: click to choose" aria-label="Choose the person">?</button>}
+      {looking && <span className="pchip looking" title="Looking for the person…" aria-label="Looking for the person">…</span>}
       <span className="spacer" />
       <div className="mactions">
         <Button size="sm" variant="ghost" disabled={dis} onClick={() => onPatch(m, { time_s: Math.max(0, +(m.time_s - 0.1).toFixed(3)) })} aria-label="Nudge 0.1 seconds earlier" title="−0.1 s">−</Button>
         <Button size="sm" variant="ghost" disabled={dis} onClick={() => onPatch(m, { time_s: +(m.time_s + 0.1).toFixed(3) })} aria-label="Nudge 0.1 seconds later" title="+0.1 s">+</Button>
         {!noVideo && <Button size="sm" variant="ghost" disabled={dis} onClick={() => onReplay(m)} aria-label="Replay around this mark" title="Replay ±2 s">▶</Button>}
+        {!noVideo && onWho && <Button size="sm" variant="ghost" disabled={dis} onClick={() => onWho(m)} aria-label="Who was it?" title="Who was it?">👤</Button>}
         {!noVideo && <Button size="sm" variant="ghost" disabled={dis} onClick={() => onPlacePoint(m)} aria-label={hasPoint ? "Move point" : "Place point on the picture"} title={hasPoint ? "Move point" : "Place point"}>📍</Button>}
         {hasPoint && !noVideo && <Button size="sm" variant="ghost" disabled={dis} onClick={() => onClearPoint(m)} aria-label="Clear point" title="Clear point">⌀</Button>}
         <Button size="sm" variant="ghost" disabled={dis} onClick={onEdit} aria-label="Edit mark" title="Edit">✎</Button>

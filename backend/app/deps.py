@@ -2,7 +2,7 @@ from fastapi import Depends, HTTPException, Query, Request
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import Camera, Mark, Project, User, Video
+from .models import Camera, Mark, PersonCrop, Project, User, Video
 from .security import decode_token
 
 
@@ -37,6 +37,15 @@ def get_mark(db: Session, user: User, mark_id: int) -> Mark:
         raise HTTPException(404, "Mark not found")
     get_video(db, user, m.video_id)
     return m
+
+
+def get_person_crop(db: Session, user: User, crop_id: int) -> PersonCrop:
+    """A saved person picture. It may have lost its video and mark, so ownership goes through its project."""
+    c = db.get(PersonCrop, crop_id)
+    if not c:
+        raise HTTPException(404, "Picture not found")
+    get_project(db, user, c.project_id)
+    return c
 
 
 def get_camera(db: Session, user: User, camera_id: int) -> Camera:

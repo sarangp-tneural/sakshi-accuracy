@@ -36,6 +36,8 @@ class Project(Base):
     still_moments: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # on: the playable copy keeps the stream's own format (copied, never converted); off: converted to H.264, at most 1280 px wide
     keep_format: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
+    # on: each new mark is matched to the person behind it in the background (see app/vision); off by default
+    identify_people: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -134,6 +136,28 @@ class Mark(Base):
     y: Mapped[float | None] = mapped_column(Float, nullable=True)
     # extension point for later: person crop / box
     extra: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+
+
+class PersonCrop(Base):
+    """The person behind a mark: a small picture plus where they were. It deliberately OUTLIVES the mark and the video
+    (video_id / mark_id become NULL when those are deleted, so the copies below keep it understandable) and is removed only on
+    purpose: by its own delete, with a video's "delete people pictures", or with the project."""
+    __tablename__ = "person_crops"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    video_id: Mapped[int | None] = mapped_column(ForeignKey("videos.id", ondelete="SET NULL"), nullable=True, index=True)
+    mark_id: Mapped[int | None] = mapped_column(ForeignKey("marks.id", ondelete="SET NULL"), nullable=True, unique=True)
+    # copies, so the picture still means something once the video and mark are gone
+    video_name: Mapped[str] = mapped_column(String(255), default="")
+    time_s: Mapped[float] = mapped_column(Float, default=0.0)
+    direction: Mapped[str | None] = mapped_column(String(3), nullable=True)
+    marking_label: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    box: Mapped[list] = mapped_column(JSON)  # [x1, y1, x2, y2] of the person at `time_s`, normalised 0..1
+    track: Mapped[list] = mapped_column(JSON, default=list)  # [[t, x1, y1, x2, y2], ...] normalised: their box through the window
+    source: Mapped[str] = mapped_column(String(8), default="auto")  # auto: the computer was sure | reviewer: a person chose
+    overridden: Mapped[bool] = mapped_column(Boolean, default=False)  # the reviewer chose someone other than the computer's first pick
+    file: Mapped[str] = mapped_column(String(500))  # path of the JPEG, under data/people/{project_id}/
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class SakshiResult(Base):

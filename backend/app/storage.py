@@ -20,6 +20,22 @@ def video_path(video_id: int) -> Path:
     return settings.data_dir / "videos" / str(video_id)
 
 
+def people_dir(project_id: int) -> Path:
+    """Where a project's saved people pictures live. Outside the videos' folders on purpose: they outlive the video."""
+    d = settings.data_dir / "people" / str(project_id)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def people_path(project_id: int) -> Path:
+    return settings.data_dir / "people" / str(project_id)
+
+
+def candidates_dir(video_id: int, mark_id: int) -> Path:
+    """The temporary candidates for one mark; removed with the video."""
+    return settings.data_dir / "videos" / str(video_id) / "people" / str(mark_id)
+
+
 def dir_size(path: Path) -> int:
     """Total size in bytes of the files under `path`; 0 if it does not exist."""
     try:
