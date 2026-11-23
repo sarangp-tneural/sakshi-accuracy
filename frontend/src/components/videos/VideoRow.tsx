@@ -62,16 +62,17 @@ interface Props {
   onToggle: (id: number) => void;
   onOpen: (v: Video) => void;
   onStop: (v: Video) => void;
-  onExport: (v: Video) => void;
+  onExport: (v: Video, mode: "files" | "report") => void;
+  onImport: (v: Video) => void;
   onDelete: (v: Video) => void;
   onRemoveFile: (v: Video) => void;
   onConvert: (v: Video) => void;
 }
 
-function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onDelete, onRemoveFile, onConvert }: Props) {
+function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onImport, onDelete, onRemoveFile, onConvert }: Props) {
   const openable = isOpenable(v);
   const menu: MenuItem[] = [];
-  if (isExportable(v)) menu.push({ label: "Export…", onSelect: () => onExport(v) });
+  if (isExportable(v)) menu.push({ label: "Export video / markings…", onSelect: () => onExport(v, "files") }, { label: "Export report…", onSelect: () => onExport(v, "report") }, { label: "Import markings…", onSelect: () => onImport(v) });
   if (canConvert(v)) menu.push({ label: "Convert to H.264…", onSelect: () => onConvert(v) });
   if (canRemoveFile(v)) menu.push({ label: "Delete video file…", danger: true, onSelect: () => onRemoveFile(v) });
   menu.push({ label: "Delete…", danger: true, onSelect: () => onDelete(v) });

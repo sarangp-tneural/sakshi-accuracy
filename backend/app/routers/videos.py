@@ -1,3 +1,4 @@
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
@@ -309,6 +310,30 @@ def stream(video_id: int, db: Session = Depends(get_db), user: User = Depends(cu
     if not v.playback_path or not Path(v.playback_path).exists():
         raise HTTPException(409, "Video is not ready")
     return FileResponse(v.playback_path, media_type="video/mp4")  # Starlette handles Range
+
+
+def pick_video_file(v: Video, kind: str) -> tuple[Path, str]:
+    """The file to hand out (path, download name). 'original' falls back to the playable copy if the original is gone."""
+    if v.video_removed_at is not None:
+        raise HTTPException(410, "The video file was deleted")
+    path = None
+    for cand in ((v.file_path, v.playback_path) if kind == "original" else (v.playback_path,)):
+        if cand and Path(cand).is_file():
+            path = Path(cand)
+            break
+    if path is None:
+        raise HTTPException(409, "Video file is not available")
+    stem = re.sub(r'[^\w.\- ]+', "_", Path(v.name or "").stem).strip(" ._") or f"video-{v.id}"
+    return path, f"{stem}{path.suffix}"
+
+
+@router.get("/videos/{video_id}/download")
+def download(video_id: int, kind: Literal["original", "playback"] = "original",
+             db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Download the video file as an attachment: the original upload/recording, or the browser-playable copy."""
+    path, name = pick_video_file(get_video(db, user, video_id), kind)
+    return FileResponse(path, media_type="video/mp4" if path.suffix.lower() == ".mp4" else "application/octet-stream",
+                        filename=name)
 
 
 @router.delete("/videos/{video_id}/file", response_model=VideoFileRemovedOut)

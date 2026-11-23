@@ -1,4 +1,4 @@
-import { memo, useRef, type RefObject } from "react";
+import { memo, useRef, type ReactNode, type RefObject } from "react";
 import { Button } from "./ui/bits";
 import Timeline, { type TimelineMark } from "./Timeline";
 import { fmtTime } from "../lib/format";
@@ -20,13 +20,14 @@ interface Props {
   onStep: (d: 1 | -1) => void;
   onJumpBack: () => void;
   onSetSpeed: (r: number) => void;
+  extra?: ReactNode; // buttons placed between Mute and the speed buttons
   stills: Keyframes | null; // the still-moment index; null while it is being made
   skipStills: boolean;
 }
 
 const EMPTY: [number, number][] = [];
 
-function ControllerBar({ videoRef, duration, playing, rate, muted, onToggleMute, marks, selectedId, onSelect, onTogglePlay, onStep, onJumpBack, onSetSpeed, stills, skipStills }: Props) {
+function ControllerBar({ videoRef, duration, playing, rate, muted, onToggleMute, marks, selectedId, onSelect, onTogglePlay, onStep, onJumpBack, onSetSpeed, stills, skipStills, extra }: Props) {
   const spans = useMemo(() => (stills ? stillSpans(stills.kept, stills.duration_s, stills.sample_fps) : []), [stills]);
   const timeEl = useRef<HTMLSpanElement>(null);
   const last = useRef("");
@@ -50,6 +51,7 @@ function ControllerBar({ videoRef, duration, playing, rate, muted, onToggleMute,
       {stills && skipStills && <span className="saved num" title={`${Math.round(stills.saved_s)} s of near-identical footage is skipped. The original video is not changed.`}>
         {savedLabel(stills)} · saves {Math.round(stills.saved_s / 60)} min</span>}
       <Button aria-pressed={muted} onClick={onToggleMute} aria-label={muted ? "Unmute video" : "Mute video"} title={muted ? "Video is muted: click to unmute" : "Mute the video's audio"}>{muted ? "🔇 Muted" : "🔊 Audio"}</Button>
+      {extra}
       <span className="spacer" />
       <div className="speeds" role="group" aria-label="Playback speed">
         {[1, 2, 3, 4].map((r) => <Button key={r} aria-pressed={rate === r} onClick={() => onSetSpeed(r)}>{r}x</Button>)}

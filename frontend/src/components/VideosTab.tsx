@@ -12,6 +12,7 @@ import CameraDialog from "./cameras/CameraDialog";
 import CameraPreview from "./cameras/CameraPreview";
 import CameraStrip from "./cameras/CameraStrip";
 import ExportDialog from "./ExportDialog";
+import ImportMarkingsDialog from "./ImportMarkingsDialog";
 import ProjectHeader from "./ProjectHeader";
 import { Button, EmptyState, LoadError, Spinner } from "./ui/bits";
 import { ConfirmDialog, Modal } from "./ui/Modal";
@@ -30,7 +31,8 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
   const [del, setDel] = useState<Video | null>(null);
   const [rmFile, setRmFile] = useState<Video | null>(null);
   const [conv, setConv] = useState<Video | null>(null);
-  const [exp, setExp] = useState<Video | null>(null);
+  const [exp, setExp] = useState<{ v: Video; mode: "files" | "report" } | null>(null);
+  const [imp, setImp] = useState<Video | null>(null);
   const [stopping, setStopping] = useState<{ id: number; name: string; attempting: boolean } | null>(null);
   const { cameras, reload: reloadCameras } = useCameras(projectId);
   const camNow = useNow(cameras?.some((c) => c.recording_video_id !== null) ?? false);
@@ -116,7 +118,7 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
             </div>
           ) : (
             <VideoTable items={data.items} uploads={uploads.items} now={now} dim={loading}
-              onCancelUpload={uploads.cancel} onOpen={(v) => nav(`/videos/${v.id}`)} onStop={(v) => setStopping({ id: v.id, name: v.name, attempting: v.status === "connecting" })} onExport={setExp} onDelete={setDel} onRemoveFile={setRmFile} onConvert={setConv} />
+              onCancelUpload={uploads.cancel} onOpen={(v) => nav(`/videos/${v.id}`)} onStop={(v) => setStopping({ id: v.id, name: v.name, attempting: v.status === "connecting" })} onExport={(v, mode) => setExp({ v, mode })} onImport={setImp} onDelete={setDel} onRemoveFile={setRmFile} onConvert={setConv} />
           )}
 
           {(total > data.page_size || filters.page > 1) && (
@@ -167,7 +169,8 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
           onCancel={() => setStopping(null)}
           onConfirm={() => { const v = stopping; setStopping(null); api.stopRecording(v.id).then((r) => { toast.info(stopMessage(r)); reload(); reloadCameras(); }).catch(toast.error); }} />
       ); })()}
-      {exp && <ExportDialog videoId={exp.id} videoName={exp.name} onClose={() => setExp(null)} />}
+      {exp && <ExportDialog mode={exp.mode} videoId={exp.v.id} videoName={exp.v.name} onClose={() => setExp(null)} />}
+      {imp && <ImportMarkingsDialog videoId={imp.id} videoName={imp.name} onClose={() => setImp(null)} onImported={reload} />}
     </div>
   );
 }

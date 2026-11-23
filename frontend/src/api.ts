@@ -2,6 +2,7 @@ import type { Bindings } from "./keys/registry";
 import type { VirtualLine } from "./lib/lines";
 import type { Keyframes, StillsState } from "./lib/stills";
 import type { Metric } from "./lib/format";
+import type { MarkingsFile } from "./lib/markingsFile";
 
 const TOKEN_KEY = "sv_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -169,6 +170,8 @@ export const api = {
   setPoint: (id: number, x: number, y: number) => req<Mark>(`/marks/${id}/point`, { method: "PUT", body: body({ x, y }) }),
   clearPoint: (id: number) => req<Mark>(`/marks/${id}/point`, { method: "DELETE" }),
   deleteMark: (id: number) => req<void>(`/marks/${id}`, { method: "DELETE" }),
+  importMarkings: (vid: number, mode: "append" | "replace", data: MarkingsFile) =>
+    req<{ imported: number; skipped: number; created_types: string[] }>(`/videos/${vid}/marks/import`, { method: "POST", body: body({ mode, data }) }),
   undo: (vid: number) => req<Mark>(`/videos/${vid}/marks/last`, { method: "DELETE" }),
   sakshi: (vid: number) => req<Sakshi>(`/videos/${vid}/sakshi`),
   putSakshi: (vid: number, s: Sakshi) => req<Sakshi>(`/videos/${vid}/sakshi`, { method: "PUT", body: body(s) }),
@@ -240,6 +243,22 @@ export async function downloadExport(id: number, kind: "csv" | "xlsx"): Promise<
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+/** The markings file (JSON), re-importable with api.importMarkings. */
+export async function downloadMarkings(id: number): Promise<void> {
+  const r = await fetch(`/api/videos/${id}/markings.json`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!r.ok) throw new ApiError(r.status, `Export failed (${r.status})`);
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a");
+  a.href = url; a.download = `markings-video-${id}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+/** A plain link the browser downloads itself (the file can be large, so it is not buffered in memory). */
+export const downloadVideoUrl = (id: number, kind: "original" | "playback") => `/api/videos/${id}/download?kind=${kind}&token=${getToken()}`;
+
+export const downloadBundleUrl = (id: number, kind: "original" | "playback") => `/api/videos/${id}/bundle.zip?kind=${kind}&token=${getToken()}`;
 
 export const streamUrl = (id: number) => `/api/videos/${id}/stream?token=${getToken()}`;
 export const exportUrl = (id: number, kind: "csv" | "xlsx") => `/api/videos/${id}/export.${kind}?token=${getToken()}`;

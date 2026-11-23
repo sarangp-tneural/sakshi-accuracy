@@ -1,7 +1,13 @@
 import csv
 import io
+import json
+import zipfile
+from pathlib import Path
+
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -9,6 +15,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..deps import current_user, get_video
 from ..models import Mark, MarkingType, User
+from .videos import pick_video_file
 from .sakshi import _evaluation, comparison_for
 
 router = APIRouter(tags=["export"])
@@ -83,6 +90,80 @@ def export_csv(video_id: int, db: Session = Depends(get_db), user: User = Depend
     w.writerows(marks)
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": f'attachment; filename="video-{video_id}.csv"'})
+
+
+def _markings_json(db: Session, v) -> str:
+    marks = db.scalars(select(Mark).where(Mark.video_id == v.id).order_by(Mark.time_s, Mark.id)).all()
+    used = {m.marking_type_id for m in marks if m.marking_type_id is not None}
+    types = [t for t in db.scalars(select(MarkingType).where(MarkingType.project_id == v.project_id)
+                                   .order_by(MarkingType.sort_order, MarkingType.id)) if not t.archived or t.id in used]
+    by_id = {t.id: t.label for t in types}
+    body = {
+        "version": 1,
+        "video": {"name": v.name, "duration_s": v.duration_s},
+        "lines": v.lines or [],
+        "roi": v.roi,
+        "marking_types": [{"label": t.label, "direction": t.direction, "key_code": t.key_code, "color": t.color}
+                          for t in types],
+        "marks": [{"time_s": m.time_s, "label": by_id[m.marking_type_id], "x": m.x, "y": m.y,
+                   "created_at": m.created_at.isoformat()}
+                  for m in marks if m.marking_type_id in by_id],
+    }
+    return json.dumps(body, indent=1)
+
+
+@router.get("/videos/{video_id}/markings.json")
+def export_markings(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Lossless markings file: marking types (by label), marks, and this video's lines / focus area. Re-importable."""
+    v = get_video(db, user, video_id)
+    return Response(_markings_json(db, v), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="markings-video-{video_id}.json"'})
+
+
+class _Sink(io.RawIOBase):
+    """A write-only stream that hands the bytes to whoever is iterating (so a zip can be streamed, not built in memory)."""
+
+    def __init__(self):
+        self.chunks: list[bytes] = []
+        self.pos = 0
+
+    def writable(self):
+        return True
+
+    def write(self, b):
+        self.chunks.append(bytes(b))
+        self.pos += len(b)
+        return len(b)
+
+    def tell(self):
+        return self.pos
+
+    def drain(self):
+        out, self.chunks = self.chunks, []
+        return b"".join(out)
+
+
+def _zip_stream(path: Path, name: str, markings: str):
+    sink = _Sink()
+    with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as zf:  # the video is already compressed
+        zf.writestr("markings.json", markings)
+        yield sink.drain()
+        with zf.open(name, "w", force_zip64=True) as dst, open(path, "rb") as src:
+            while chunk := src.read(1024 * 1024):
+                dst.write(chunk)
+                yield sink.drain()
+    yield sink.drain()
+
+
+@router.get("/videos/{video_id}/bundle.zip")
+def export_bundle(video_id: int, kind: Literal["original", "playback"] = "original",
+                  db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The video file and its markings file together in one zip (streamed, so big videos are fine)."""
+    v = get_video(db, user, video_id)
+    path, name = pick_video_file(v, kind)
+    markings = _markings_json(db, v)
+    return StreamingResponse(_zip_stream(path, name, markings), media_type="application/zip",
+                             headers={"Content-Disposition": f'attachment; filename="video-{video_id}-with-markings.zip"'})
 
 
 @router.get("/videos/{video_id}/export.xlsx")

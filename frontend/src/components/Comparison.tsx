@@ -75,7 +75,7 @@ export default function SakshiComparison({ videoId, types, marksVersion, onExpor
 
   return (
     <section className="card result" id="result">
-      <div className="row"><h2>Sakshi result &amp; comparison</h2><span className="spacer" /><Button onClick={onExport}>⭳ Export…</Button></div>
+      <div className="row"><h2>Sakshi result &amp; comparison</h2><span className="spacer" /><Button onClick={onExport}>⭳ Export report…</Button></div>
       {state === "loading" && <Spinner />}
       {state === "error" && <LoadError message={loadErr} onRetry={load} />}
       {state === "ok" && (

@@ -27,6 +27,7 @@ import EvaluationPanel from "../components/Evaluation";
 import GoToTime from "../components/GoToTime";
 import SettingsDrawer from "../components/SettingsDrawer";
 import ExportDialog from "../components/ExportDialog";
+import ImportMarkingsDialog from "../components/ImportMarkingsDialog";
 import VideoUnavailable from "../components/VideoUnavailable";
 import LinesPanel from "../components/lines/LinesPanel";
 
@@ -59,6 +60,8 @@ export default function Count() {
   const byType = useMemo(() => typesById(types), [types]);
   const [showSettings, setShowSettings] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [showImport, setShowImport] = useState(false);
+  const [showFiles, setShowFiles] = useState(false);
   const [duration, setDuration] = useState(0);
   const [rate, setRate] = useState(1);
   const [playing, setPlaying] = useState(false);
@@ -431,7 +434,12 @@ export default function Count() {
           <ControllerBar videoRef={vref} duration={duration} playing={playing} rate={rate} muted={muted} onToggleMute={toggleMute} marks={timelineMarks}
             selectedId={selectedId} onSelect={setSelectedId}
             stills={stills} skipStills={skipOn && !!stills}
-            onTogglePlay={togglePlay} onStep={step} onJumpBack={jumpBack} onSetSpeed={setSpeed} />
+            onTogglePlay={togglePlay} onStep={step} onJumpBack={jumpBack} onSetSpeed={setSpeed}
+            extra={<>
+              <Button onClick={() => setShowFiles(true)} title="Download the video and/or its markings"><span aria-hidden>⭳</span> Export</Button>
+              <Button onClick={() => setShowImport(true)} title="Load markings from a file"><span aria-hidden>⭱</span> Import</Button>
+            </>}
+            />
           </>)}
         </div>
 
@@ -465,7 +473,9 @@ export default function Count() {
         <SakshiComparison videoId={id} types={types} marksVersion={version} onExport={() => setShowExport(true)} onSaved={() => setResultVersion((x) => x + 1)} />
         <EvaluationPanel videoId={id} version={version + resultVersion} />
       </div>
-      {showExport && <ExportDialog videoId={id} videoName={video.name} onClose={() => { setShowExport(false); setTimeout(focusStage, 0); }} />}
+      {showFiles && <ExportDialog mode="files" videoId={id} videoName={video.name} onClose={() => { setShowFiles(false); setTimeout(focusStage, 0); }} />}
+      {showExport && <ExportDialog mode="report" videoId={id} videoName={video.name} onClose={() => { setShowExport(false); setTimeout(focusStage, 0); }} />}
+      {showImport && <ImportMarkingsDialog videoId={id} videoName={video.name} onClose={() => { setShowImport(false); setTimeout(focusStage, 0); }} onImported={() => { Promise.all([api.video(id), api.marks(id)]).then(async ([v, m]) => { setTypes(await api.markingTypes(v.project_id)); setVideo(v); setLines(v.lines ?? []); setRoi(v.roi ?? null); setMarks(m); setVersion((x) => x + 1); }).catch((e) => toast.error(e)); }} />}
     </div>
   );
 }

@@ -244,6 +244,47 @@ class MarkOut(BaseModel):
     created_at: datetime
 
 
+class MarkingsFileType(BaseModel):
+    label: str = Field(min_length=1, max_length=60)
+    direction: Direction | None = None
+    key_code: str | None = Field(default=None, max_length=20)
+    color: HexColor | None = None
+
+
+class MarkingsFileMark(BaseModel):
+    time_s: float = Field(ge=0)
+    label: str = Field(min_length=1, max_length=60)
+    x: float | None = Field(default=None, ge=0, le=1)
+    y: float | None = Field(default=None, ge=0, le=1)
+    created_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _both_or_none(self):
+        if (self.x is None) != (self.y is None):
+            raise ValueError("x and y must both be set or both be empty")
+        return self
+
+
+class MarkingsFile(BaseModel):
+    """The file written by GET /videos/{id}/markings.json."""
+    version: Literal[1]
+    lines: list[VirtualLine] | None = Field(default=None, max_length=MAX_LINES)
+    roi: Roi | None = None
+    marking_types: list[MarkingsFileType] = Field(default=[], max_length=200)
+    marks: list[MarkingsFileMark] = Field(default=[], max_length=50000)
+
+
+class MarkingsImportIn(BaseModel):
+    mode: Literal["append", "replace"]
+    data: MarkingsFile
+
+
+class MarkingsImportOut(BaseModel):
+    imported: int
+    skipped: int
+    created_types: list[str]
+
+
 class SakshiIO(BaseModel):
     """What Sakshi counted, one number per marking type id (leave a type out for "not entered")."""
     counts: dict[int, Annotated[int, Field(ge=0)]] = {}
