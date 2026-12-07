@@ -41,6 +41,9 @@ interface Props {
   onChoosePerson: (rank: number) => void;
   onNonePerson: () => void;
   onCancelReview: () => void;
+  reviewProgress?: string;
+  reviewHint?: string;
+  onSkipPerson?: () => void;
   onToggle: () => void; // plain click on the picture: play / pause
   onLoadedMetadata: (v: HTMLVideoElement) => void;
   onPlay: () => void;
@@ -53,7 +56,7 @@ const DRAG_PX = 4;
 
 /** The stage: video (zoom 1x-8x with Ctrl+wheel, drag to pan), crisp overlay for points, click-to-pick, frame stepping. */
 const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
-  { videoRef, stageRef, src, fps, points, selectedId, showPoints, muted, pickMode, roi, editRoi, onRoiChange, lines, editLines, selectedLineId, onSelectLine, onLinesChange, onPick, people, review, reviewNote, reviewBusy, onChoosePerson, onNonePerson, onCancelReview, onToggle, onLoadedMetadata, onPlay, onPause, children }, handle) {
+  { videoRef, stageRef, src, fps, points, selectedId, showPoints, muted, pickMode, roi, editRoi, onRoiChange, lines, editLines, selectedLineId, onSelectLine, onLinesChange, onPick, people, review, reviewNote, reviewBusy, onChoosePerson, onNonePerson, onCancelReview, reviewProgress, reviewHint, onSkipPerson, onToggle, onLoadedMetadata, onPlay, onPause, children }, handle) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tr, setTr] = useState<Transform>(IDENTITY);
   const trRef = useRef(tr); trRef.current = tr;
@@ -245,7 +248,8 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
       )}
       {layout.vw > 0 && (people.length > 0 || review) && (
         <PersonOverlay box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} videoRef={videoRef} people={people}
-          review={review} note={reviewNote} busy={reviewBusy} onChoose={onChoosePerson} onNone={onNonePerson} onCancel={onCancelReview} />
+          review={review} note={reviewNote} busy={reviewBusy} onChoose={onChoosePerson} onNone={onNonePerson} onCancel={onCancelReview}
+          progress={reviewProgress} hint={reviewHint} onSkip={onSkipPerson} />
       )}
       {layout.vw > 0 && editRoi && <RoiOverlay roi={roi} onChange={onRoiChange} box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} />}
       {pickMode && <div className="pickbanner" role="status">📍 Click where this person is · Esc to cancel</div>}

@@ -21,10 +21,13 @@ interface Props {
   onChoose: (rank: number) => void;
   onNone: () => void;
   onCancel: () => void;
+  progress?: string; // "Mark 2 of 5", while going through all the unsure marks
+  hint?: string; // the keys that work while reviewing
+  onSkip?: () => void; // only in a session: leave this mark for later and go to the next
 }
 
 /** Boxes over the picture. Positions are set straight on the SVG from the video's current time (no React render per frame). */
-export default function PersonOverlay({ box, videoRef, people, review, note, busy, onChoose, onNone, onCancel }: Props) {
+export default function PersonOverlay({ box, videoRef, people, review, note, busy, onChoose, onNone, onCancel, progress, hint, onSkip }: Props) {
   const boxRef = useRef(box); boxRef.current = box;
   const saved = useRef<(SVGGElement | null)[]>([]);
   const cands = useRef<(SVGGElement | null)[]>([]);
@@ -80,8 +83,8 @@ export default function PersonOverlay({ box, videoRef, people, review, note, bus
               <rect data-ui rx={3} width={Math.max(2, (b[2] - b[0]) * box.w)} height={Math.max(2, (b[3] - b[1]) * box.h)} stroke={color}
                 className="pbox-hit" role="button" aria-label={`Choose person ${c.rank}`} onClick={() => !busy && onChoose(c.rank)} />
               <g className="pbox-tag" style={{ pointerEvents: "none" }}>
-                <rect x={0} y={-22} width={22} height={22} rx={4} fill={color} />
-                <text x={11} y={-6} textAnchor="middle" fill="#000" className="pbox-num">{c.rank}</text>
+                <rect x={0} y={-28} width={28} height={28} rx={6} style={{ fill: color, stroke: "#fff", strokeWidth: 2.5 }} /> {/* inline style: the box CSS would make a plain fill transparent */}
+                <text x={14} y={-7} textAnchor="middle" fill="#000" className="pbox-num">{c.rank}</text>
               </g>
             </g>
           );
@@ -89,9 +92,11 @@ export default function PersonOverlay({ box, videoRef, people, review, note, bus
       </svg>
       {review && (
         <div className="pickbanner person-banner" role="status" data-ui>
-          <span>👤 {note}</span>
+          <span>👤 {progress && <b>{progress} · </b>}{note}</span>
           <Button size="sm" disabled={busy} onClick={onNone}>None of these</Button>
-          <Button size="sm" variant="ghost" onClick={onCancel}>Cancel (Esc)</Button>
+          {onSkip && <Button size="sm" disabled={busy} onClick={onSkip}>Skip</Button>}
+          <Button size="sm" variant="ghost" onClick={onCancel}>{progress ? "Stop (Esc)" : "Cancel (Esc)"}</Button>
+          {hint && <span className="person-hint">{hint}</span>}
         </div>
       )}
     </>

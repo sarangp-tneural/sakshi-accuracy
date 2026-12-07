@@ -148,10 +148,11 @@
 .pbox rect { fill: transparent; stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 .pbox.saved rect { stroke: #4ade80; fill: rgba(74, 222, 128, .08); }
 .pbox-label { fill: #4ade80; font: 700 12px system-ui, sans-serif; paint-order: stroke; stroke: rgba(0, 0, 0, .8); stroke-width: 3px; }
-.pbox-num { font: 800 14px system-ui, sans-serif; }
+.pbox-num { font: 900 19px system-ui, sans-serif; }
 .pbox-hit { pointer-events: all; cursor: pointer; fill: rgba(255, 255, 255, .06); }
 .pbox-hit:hover { fill: rgba(255, 255, 255, .2); }
-.person-banner { pointer-events: auto; display: flex; align-items: center; gap: var(--s-2); }
+.person-banner { pointer-events: auto; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: var(--s-2); max-width: 92%; border-radius: 14px; }
+.person-hint { flex-basis: 100%; text-align: center; font-size: var(--fs-xs); opacity: .85; }
 .mrow .pcrop { height: 28px; width: 22px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-2); }
 .pchip { padding: 0 6px; min-width: 18px; height: 18px; line-height: 16px; border-radius: 99px; border: 1px solid #fbbf24; background: rgba(251, 191, 36, .18); color: #fbbf24; font: 700 12px system-ui, sans-serif; cursor: pointer; }
 .pchip.looking { cursor: default; border-color: var(--border); color: var(--text-muted, inherit); background: transparent; }

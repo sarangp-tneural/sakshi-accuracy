@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchProgress, boxAt, candidateColor, hitCandidate, nextToReview, personNote, pollNeeded, reviewList, statsLine } from "./person";
+import { batchProgress, boxAt, candidateColor, hitCandidate, nextInSession, nextToReview, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress, statsLine } from "./person";
 
 const track = [[1.0, 0.1, 0.1, 0.2, 0.3], [2.0, 0.3, 0.1, 0.4, 0.3], [3.0, 0.3, 0.5, 0.4, 0.7]];
 
@@ -78,6 +78,46 @@ describe("stats and batches", () => {
     expect(batchProgress(40, 12)).toEqual({ done: 28, total: 40, finished: false });
     expect(batchProgress(40, 0)).toEqual({ done: 40, total: 40, finished: true });
     expect(batchProgress(5, 9).done).toBe(0); // marks made meanwhile never push it below zero
+  });
+});
+
+describe("review session", () => {
+  const todo = [{ id: 5, time_s: 30 }, { id: 2, time_s: 10 }, { id: 9, time_s: 20 }];
+  it("goes to the next mark after the current time, then wraps round", () => {
+    expect(nextInSession(todo, 10)).toBe(9);
+    expect(nextInSession(todo, 20)).toBe(5);
+    expect(nextInSession(todo, 30)).toBe(2); // the end: back to the first one left
+    expect(nextInSession(todo, -1)).toBe(2);
+    expect(nextInSession(todo, 25)).toBe(5);
+  });
+  it("is null when nothing is left, and copes with a single mark", () => {
+    expect(nextInSession([], 5)).toBeNull();
+    expect(nextInSession([{ id: 1, time_s: 4 }], 99)).toBe(1);
+  });
+  it("counts progress as done + still to do", () => {
+    expect(sessionProgress(0, 5)).toEqual({ index: 1, total: 5 });
+    expect(sessionProgress(2, 3)).toEqual({ index: 3, total: 5 });
+    expect(sessionProgress(4, 1)).toEqual({ index: 5, total: 5 });
+  });
+  it("picks a numbered person only if there is one", () => {
+    expect(reviewKeyAction({ key: "1" }, [1, 2, 3], true)).toEqual({ type: "pick", rank: 1 });
+    expect(reviewKeyAction({ key: "3" }, [1, 2, 3], false)).toEqual({ type: "pick", rank: 3 });
+    expect(reviewKeyAction({ key: "3" }, [1, 2], true)).toBeNull(); // no third person: the key is left alone
+    expect(reviewKeyAction({ key: "4" }, [1, 2, 3], true)).toBeNull();
+  });
+  it("0 and N mean none of these; S skips only inside a session", () => {
+    expect(reviewKeyAction({ key: "0" }, [1], true)).toEqual({ type: "none" });
+    expect(reviewKeyAction({ key: "n" }, [], false)).toEqual({ type: "none" });
+    expect(reviewKeyAction({ key: "N" }, [], false)).toEqual({ type: "none" });
+    expect(reviewKeyAction({ key: "s" }, [1], true)).toEqual({ type: "skip" });
+    expect(reviewKeyAction({ key: "S" }, [1], true)).toEqual({ type: "skip" });
+    expect(reviewKeyAction({ key: "s" }, [1], false)).toBeNull();
+  });
+  it("leaves other keys and keys with a modifier to the page", () => {
+    for (const key of ["f", " ", "ArrowRight", "Escape", "x"]) expect(reviewKeyAction({ key }, [1, 2, 3], true)).toBeNull();
+    expect(reviewKeyAction({ key: "1", ctrlKey: true }, [1], true)).toBeNull();
+    expect(reviewKeyAction({ key: "s", metaKey: true }, [1], true)).toBeNull();
+    expect(reviewKeyAction({ key: "0", altKey: true }, [1], true)).toBeNull();
   });
 });
 
