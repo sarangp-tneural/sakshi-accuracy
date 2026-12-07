@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchProgress, boxAt, candidateColor, hitCandidate, nextInSession, nextToReview, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress, statsLine } from "./person";
+import { batchProgress, boxAt, candidateColor, detailsOf, groupPeople, hitCandidate, nextInSession, nextToReview, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress, statsLine } from "./person";
 
 const track = [[1.0, 0.1, 0.1, 0.2, 0.3], [2.0, 0.3, 0.1, 0.4, 0.3], [3.0, 0.3, 0.5, 0.4, 0.7]];
 
@@ -118,6 +118,27 @@ describe("review session", () => {
     expect(reviewKeyAction({ key: "1", ctrlKey: true }, [1], true)).toBeNull();
     expect(reviewKeyAction({ key: "s", metaKey: true }, [1], true)).toBeNull();
     expect(reviewKeyAction({ key: "0", altKey: true }, [1], true)).toBeNull();
+  });
+});
+
+describe("people timeline", () => {
+  const c = (id: number, time_s: number, direction: "in" | "out" | null, source: "auto" | "reviewer" = "auto", overridden = false) => ({ id, time_s, direction, source, overridden });
+  it("splits the pictures into IN, OUT and other, each in time order", () => {
+    const g = groupPeople([c(1, 30, "in"), c(2, 10, "out"), c(3, 5, "in"), c(4, 20, null), c(5, 10, "out"), c(6, 1, "out")]);
+    expect(g.in.map((x) => x.id)).toEqual([3, 1]);
+    expect(g.out.map((x) => x.id)).toEqual([6, 2, 5]); // equal times keep id order
+    expect(g.other.map((x) => x.id)).toEqual([4]);
+  });
+  it("copes with nothing, and does not change the list it was given", () => {
+    expect(groupPeople([])).toEqual({ in: [], out: [], other: [] });
+    const list = [c(2, 9, "in"), c(1, 3, "in")];
+    groupPeople(list);
+    expect(list.map((x) => x.id)).toEqual([2, 1]);
+  });
+  it("describes where a picture came from", () => {
+    expect(detailsOf(c(1, 1, "in", "auto"))).toBe("found by the computer");
+    expect(detailsOf(c(1, 1, "in", "reviewer", false))).toBe("confirmed by you");
+    expect(detailsOf(c(1, 1, "in", "reviewer", true))).toBe("chosen by you");
   });
 });
 

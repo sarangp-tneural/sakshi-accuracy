@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, streamUrl, type Mark, type MarkingType, type PersonState, type Roi, type Video, type VideoPeople } from "../api";
+import { api, streamUrl, type Mark, type MarkingType, type PersonCrop, type PersonState, type Roi, type Video, type VideoPeople } from "../api";
 import { useSettings } from "../SettingsContext";
 import { SPEEDS } from "../keys/registry";
 import { countMarks, markingIdOf, markLabel, typesById, withMarkingKeys } from "../lib/markings";
@@ -33,6 +33,7 @@ import VideoUnavailable from "../components/VideoUnavailable";
 import LinesPanel from "../components/lines/LinesPanel";
 import PeopleDialog from "../components/PeopleDialog";
 import type { PersonBoxData } from "../components/PersonOverlay";
+import PeopleTimeline from "../components/PeopleTimeline";
 
 type LocalMark = Mark & { pending?: boolean };
 /** Going through all the unsure marks one after another: which are done, and how they went. */
@@ -496,6 +497,13 @@ export default function Count() {
   const waitingMarks = useMemo(() => marks.filter((m) => m.id > 0 && !cropByMark.has(m.id) && !needSet.has(m.id) && !runSet.has(m.id) && !emptySet.has(m.id)).length, [marks, cropByMark, needSet, runSet, emptySet]);
   const reviewIds = useMemo(() => reviewList(marks, people.needs_choice), [marks, people.needs_choice]);
   const reviewProgress = sessionProgress(session?.handled.length ?? 0, reviewIds.filter((id0) => !session?.handled.includes(id0)).length);
+  const colorByLabel = useMemo(() => new Map(types.map((t) => [t.label, t.color])), [types]);
+  const seekToPerson = useCallback((c: PersonCrop) => { // from a photo at the bottom: jump to it in the video and scroll up to the video
+    const v = vref.current; if (!v) return;
+    if (c.mark_id !== null) setSelectedId(c.mark_id);
+    v.currentTime = c.time_s;
+    stage.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, []);
   const refocus = (e: React.SyntheticEvent) => { if (shouldRefocus(e.target)) setTimeout(focusStage, 0); };
 
   if (load === "loading") return <main className="page"><Spinner /> Loading video…</main>;
@@ -559,6 +567,7 @@ export default function Count() {
                   title="Beep on each mark (not the video audio)"><span aria-hidden>{settings.sound_enabled ? "🔔" : "🔕"}</span><span className="tl-label"> Click sound</span></Button>
               </div>
               <a className="btn sm" href="#result" title="Sakshi result and comparison"><span aria-hidden>↓</span> Result</a>
+              {(people.crops.length > 0 || identifyOn) && <a className="btn sm" href="#people-timeline" title="Photos of the people behind the marks, by time"><span aria-hidden>↓</span> Photos</a>}
               <Button size="sm" onClick={() => setShowSettings(true)}><span aria-hidden>⚙</span> Settings</Button>
             </div>
           </header>
@@ -625,6 +634,10 @@ export default function Count() {
       <div className="result-wrap">
         <SakshiComparison videoId={id} types={types} marksVersion={version} onExport={() => setShowExport(true)} onSaved={() => setResultVersion((x) => x + 1)} />
         <EvaluationPanel videoId={id} version={version + resultVersion} />
+      </div>
+      <div className="pt-wrap">
+        <PeopleTimeline crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} selectedMarkId={selectedId}
+          waiting={identifyOn ? reviewIds.length : 0} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onReview={startSession} />
       </div>
       {showPeople && <PeopleDialog projectId={video.project_id} videoId={id} refresh={people.crops.length * 1000 + people.needs_choice.length}
         identify={{ canRun: identifyOn && !noVideo, waiting: waitingMarks, running: people.running.length, batchTotal, onRun: identifyAll, onCancel: cancelIdentifyAll }} onClose={() => { setShowPeople(false); setTimeout(focusStage, 0); }} onChanged={() => setPeopleKey((k) => k + 1)} />}

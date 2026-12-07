@@ -101,3 +101,22 @@ export function reviewKeyAction(e: { key: string; ctrlKey?: boolean; altKey?: bo
   return null;
 }
 
+// ---- the People timeline at the bottom of the page: IN on one row, OUT on the other ----
+
+interface CropLike { id: number; time_s: number; direction: "in" | "out" | null; source: "auto" | "reviewer"; overridden: boolean }
+
+/** The pictures split by direction, each lane in time order (ties by id). `other` holds marks that have no IN/OUT direction. */
+export function groupPeople<T extends CropLike>(crops: T[]): { in: T[]; out: T[]; other: T[] } {
+  const byTime = (a: T, b: T) => a.time_s - b.time_s || a.id - b.id;
+  return {
+    in: crops.filter((c) => c.direction === "in").sort(byTime),
+    out: crops.filter((c) => c.direction === "out").sort(byTime),
+    other: crops.filter((c) => c.direction === null).sort(byTime),
+  };
+}
+
+/** How a picture came to be, in the same words as the People dialog. */
+export function detailsOf(c: { source: "auto" | "reviewer"; overridden: boolean }): string {
+  return c.source === "auto" ? "found by the computer" : c.overridden ? "chosen by you" : "confirmed by you";
+}
+
