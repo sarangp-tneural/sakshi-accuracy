@@ -69,12 +69,16 @@ export interface PersonCandidate { rank: number; reason: "pin" | "crossing" | "n
 export interface PersonCrop {
   id: number; project_id: number; video_id: number | null; mark_id: number | null; video_name: string; time_s: number;
   direction: "in" | "out" | null; marking_label: string | null; box: number[]; track: number[][]; source: "auto" | "reviewer"; overridden: boolean; created_at: string;
+  matched_crop_id?: number | null; match_source?: "reviewer" | "none" | null;
 }
 export type PersonStateName = "none" | "running" | "failed" | "needs_choice" | "chosen";
 export interface PersonState { state: PersonStateName; confident: boolean | null; candidates: PersonCandidate[]; person: PersonCrop | null }
 /** How often the computer's first pick was right, from the pictures saved in a project. */
-export interface PersonStats { total: number; auto: number; confirmed: number; corrected: number; first_pick_right: number | null }
-export interface VideoPeople { crops: PersonCrop[]; needs_choice: number[]; running: number[]; searched_empty?: number[] }
+export interface PersonStats { total: number; auto: number; confirmed: number; corrected: number; first_pick_right: number | null; matched?: number; match_first_right?: number | null }
+export interface VideoPeople { crops: PersonCrop[]; needs_choice: number[]; running: number[]; searched_empty?: number[]; reid?: boolean }
+/** Earlier IN people that look most like an OUT person, best first (the computer only suggests; a person confirms). */
+export interface ReidSuggestion { crop_id: number; score: number; time_s: number; taken_by: number | null }
+export interface ReidSuggestions { available: boolean; matched_crop_id: number | null; match_source: string | null; suggestions: ReidSuggestion[] }
 export type MarkFields = Pick<Mark, "time_s"> & { marking_type_id: number };
 export interface Camera {
   id: number; project_id: number; name: string; rtsp_url_masked: string; default_minutes: number; created_at: string;
@@ -193,6 +197,10 @@ export const api = {
   clearPerson: (markId: number) => req<void>(`/marks/${markId}/person`, { method: "DELETE" }),
   dismissPerson: (markId: number) => req<void>(`/marks/${markId}/person/candidates`, { method: "DELETE" }),
   projectPersonCrops: (pid: number) => req<PersonCrop[]>(`/projects/${pid}/person-crops`),
+  reidSuggestions: (cropId: number) => req<ReidSuggestions>(`/person-crops/${cropId}/suggestions`),
+  setMatch: (cropId: number, inCropId: number | null, rank: number | null) =>
+    req<PersonCrop>(`/person-crops/${cropId}/match`, { method: "PUT", body: body({ in_crop_id: inCropId, rank }) }),
+  clearMatch: (cropId: number) => req<void>(`/person-crops/${cropId}/match`, { method: "DELETE" }),
   deletePersonCrop: (id: number) => req<void>(`/person-crops/${id}`, { method: "DELETE" }),
   deleteVideoPersonCrops: (vid: number) => req<void>(`/videos/${vid}/person-crops`, { method: "DELETE" }),
   undo: (vid: number) => req<Mark>(`/videos/${vid}/marks/last`, { method: "DELETE" }),

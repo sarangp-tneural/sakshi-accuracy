@@ -183,3 +183,27 @@
 .pt-note { font-size: 11px; line-height: 1.2; opacity: .75; }
 .pt-wait { display: inline-flex; align-items: center; gap: var(--s-2); padding: 3px 4px 3px 10px; border: 1px solid #fbbf24; border-radius: 99px; background: rgba(251, 191, 36, .14); color: #fbbf24; font-size: var(--fs-sm); }
 
+
+/* the pair link under a photo, and the confirm card that matches OUT people with earlier IN people */
+.pt-item { flex: 0 0 116px; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
+.pt-item .pt-card { flex: none; }
+.pt-card.pair { outline: 2px solid #fbbf24; outline-offset: 1px; }
+.pt-link { padding: 2px 4px; border: 1px solid var(--border); border-radius: 99px; background: transparent; color: var(--muted, #9aa4b0); font: 600 11px system-ui, sans-serif; cursor: pointer; }
+.pt-link:hover, .pt-link[aria-pressed="true"] { border-color: #fbbf24; color: #fbbf24; }
+.mr { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 40; width: min(920px, calc(100vw - 24px)); padding: var(--s-3); display: flex; flex-direction: column; gap: var(--s-3); box-shadow: 0 8px 32px rgba(0, 0, 0, .55); }
+.mr-body { display: flex; gap: var(--s-3); align-items: center; flex-wrap: wrap; }
+.mr-side { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mr-side.wide { align-items: flex-start; flex: 1; min-width: 0; }
+.mr-cap { font: 700 var(--fs-sm) system-ui, sans-serif; }
+.mr-cap.out { color: var(--out, #fb923c); }
+.mr-cap.in { color: var(--in, #6ea8fe); }
+.mr-photo { width: 110px; height: 146px; object-fit: contain; background: #000; border-radius: var(--r-sm); }
+.mr-arrow { font-size: var(--fs-sm); text-align: center; opacity: .7; }
+.mr-ins { display: flex; gap: var(--s-3); }
+.mr-in { position: relative; width: 132px; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: var(--s-2); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); color: inherit; font: inherit; cursor: pointer; }
+.mr-in:hover:not(:disabled) { border-color: var(--primary); }
+.mr-badge { position: absolute; top: 4px; left: 4px; min-width: 24px; height: 24px; border-radius: 99px; display: grid; place-items: center; color: #000; font: 800 15px system-ui, sans-serif; }
+.mr-taken { font-size: 11px; color: #fbbf24; line-height: 1.2; }
+.mr-actions { display: flex; flex-direction: column; gap: var(--s-2); }
+.mr-done { margin: 0; padding: var(--s-3) 0; }
+.mr-keys { text-align: center; }

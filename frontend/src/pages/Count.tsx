@@ -34,6 +34,7 @@ import LinesPanel from "../components/lines/LinesPanel";
 import PeopleDialog from "../components/PeopleDialog";
 import type { PersonBoxData } from "../components/PersonOverlay";
 import PeopleTimeline from "../components/PeopleTimeline";
+import MatchReview from "../components/MatchReview";
 
 type LocalMark = Mark & { pending?: boolean };
 /** Going through all the unsure marks one after another: which are done, and how they went. */
@@ -497,6 +498,7 @@ export default function Count() {
   const waitingMarks = useMemo(() => marks.filter((m) => m.id > 0 && !cropByMark.has(m.id) && !needSet.has(m.id) && !runSet.has(m.id) && !emptySet.has(m.id)).length, [marks, cropByMark, needSet, runSet, emptySet]);
   const reviewIds = useMemo(() => reviewList(marks, people.needs_choice), [marks, people.needs_choice]);
   const reviewProgress = sessionProgress(session?.handled.length ?? 0, reviewIds.filter((id0) => !session?.handled.includes(id0)).length);
+  const [matching, setMatching] = useState(false);
   const colorByLabel = useMemo(() => new Map(types.map((t) => [t.label, t.color])), [types]);
   const seekToPerson = useCallback((c: PersonCrop) => { // from a photo at the bottom: jump to it in the video and scroll up to the video
     const v = vref.current; if (!v) return;
@@ -636,9 +638,11 @@ export default function Count() {
         <EvaluationPanel videoId={id} version={version + resultVersion} />
       </div>
       <div className="pt-wrap">
-        <PeopleTimeline crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} selectedMarkId={selectedId}
+        <PeopleTimeline reid={people.reid ?? false} onMatch={() => setMatching(true)} crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} selectedMarkId={selectedId}
           waiting={identifyOn ? reviewIds.length : 0} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onReview={startSession} />
       </div>
+      {matching && <MatchReview crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} onSeek={seekToPerson}
+        onChanged={() => setPeopleKey((k) => k + 1)} onClose={() => { setMatching(false); setTimeout(focusStage, 0); }} />}
       {showPeople && <PeopleDialog projectId={video.project_id} videoId={id} refresh={people.crops.length * 1000 + people.needs_choice.length}
         identify={{ canRun: identifyOn && !noVideo, waiting: waitingMarks, running: people.running.length, batchTotal, onRun: identifyAll, onCancel: cancelIdentifyAll }} onClose={() => { setShowPeople(false); setTimeout(focusStage, 0); }} onChanged={() => setPeopleKey((k) => k + 1)} />}
       {showFiles && <ExportDialog mode="files" videoId={id} videoName={video.name} onClose={() => { setShowFiles(false); setTimeout(focusStage, 0); }} />}

@@ -9,8 +9,10 @@ from pathlib import Path
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .config import settings
 from .models import Mark, PersonCrop
 from .storage import candidates_dir, people_dir
+from .vision import reid
 from .vision.pipeline import Found, norm_box
 
 CANDIDATES = "candidates.json"
@@ -73,6 +75,7 @@ def choose(db: Session, mark: Mark, project_id: int, video_name: str, marking_la
     crop.direction, crop.marking_label = mark.direction, marking_label
     crop.box, crop.track = cand["box"], cand["track"]
     crop.source, crop.overridden = source, source == "reviewer" and rank != 1
+    crop.embedding = None  # a new picture: its appearance vector is computed again when needed
     db.flush()  # the id names the file
     dest = people_dir(project_id) / f"{crop.id}.jpg"
     shutil.copyfile(src, dest)
@@ -85,18 +88,25 @@ def choose(db: Session, mark: Mark, project_id: int, video_name: str, marking_la
 
 def delete_crop(db: Session, crop: PersonCrop) -> None:
     f = crop.file
+    for o in db.scalars(select(PersonCrop).where(PersonCrop.matched_crop_id == crop.id)):  # their match is gone: not checked any more
+        o.matched_crop_id = o.match_source = o.match_rank = None
     db.delete(crop)
     db.commit()
     if f:
         Path(f).unlink(missing_ok=True)
 
 
-def export_person(crop: PersonCrop | None) -> dict | None:
-    """What a markings file keeps about a mark's person (the picture is embedded), or None when there is no picture to keep."""
+def export_person(crop: PersonCrop | None, matched: PersonCrop | None = None) -> dict | None:
+    """What a markings file keeps about a mark's person (the picture is embedded), or None when there is no picture to keep.
+    `matched` is the IN picture a person confirmed for this OUT picture; it is named by its time."""
     if crop is None or not crop.file or not Path(crop.file).is_file():
         return None
-    return {"box": crop.box, "track": crop.track, "source": crop.source, "overridden": crop.overridden,
-            "image": base64.b64encode(Path(crop.file).read_bytes()).decode("ascii")}
+    d = {"box": crop.box, "track": crop.track, "source": crop.source, "overridden": crop.overridden,
+         "image": base64.b64encode(Path(crop.file).read_bytes()).decode("ascii")}
+    if crop.match_source:
+        d.update(match_source=crop.match_source, match_rank=crop.match_rank,
+                 match_in_time_s=matched.time_s if matched is not None else None)
+    return d
 
 
 MAX_IMAGE_BYTES = 300_000
@@ -114,6 +124,8 @@ def restore_person(db: Session, project_id: int, mark: Mark, video_name: str, ma
     crop = PersonCrop(project_id=project_id, video_id=mark.video_id, mark_id=mark.id, video_name=video_name, time_s=mark.time_s,
                       direction=mark.direction, marking_label=marking_label, box=list(p.box), track=[list(r) for r in p.track],
                       source=p.source, overridden=p.overridden, file="")
+    if p.match_source == "none" or (p.match_source == "reviewer" and p.match_in_time_s is not None):
+        crop.match_source, crop.match_rank = p.match_source, p.match_rank  # the link itself is made by link_restored_matches
     db.add(crop)
     db.flush()
     dest = people_dir(project_id) / f"{crop.id}.jpg"
@@ -122,12 +134,97 @@ def restore_person(db: Session, project_id: int, mark: Mark, video_name: str, ma
     return crop
 
 
+def link_restored_matches(restored: list[tuple[PersonCrop, object]]) -> None:
+    """After a markings file brought pictures back: connect each OUT picture to its IN picture (named by time in the file).
+    restored = (crop, MarkingsFilePerson) pairs. An IN picture that did not come back leaves the OUT as 'not checked'."""
+    ins = [c for c, _ in restored if c.direction == "in"]
+    for crop, p in restored:
+        if p.match_source != "reviewer" or p.match_in_time_s is None:
+            continue
+        target = next((i for i in ins if abs(i.time_s - p.match_in_time_s) < 1e-6 and i.video_id == crop.video_id), None)
+        if target is None:
+            crop.match_source = crop.match_rank = None
+        else:
+            crop.matched_crop_id = target.id
+
+
 def stats(db: Session, project_id: int) -> dict:
+    mrows = [r for r in db.scalars(select(PersonCrop.match_rank).where(PersonCrop.project_id == project_id,
+                                                                    PersonCrop.match_source == "reviewer"))]
     rows = db.execute(select(PersonCrop.source, PersonCrop.overridden).where(PersonCrop.project_id == project_id)).all()
     auto = sum(1 for s, o in rows if s == "auto" and not o)
     confirmed = sum(1 for s, o in rows if s == "reviewer" and not o)
     corrected = sum(1 for s, o in rows if o)
     total = len(rows)
     return {"total": total, "auto": auto, "confirmed": confirmed, "corrected": corrected,
-            "first_pick_right": round((auto + confirmed) / total, 4) if total else None}
+            "first_pick_right": round((auto + confirmed) / total, 4) if total else None,
+            "matched": len(mrows),
+            "match_first_right": round(sum(1 for r in mrows if r == 1) / len(mrows), 4) if mrows else None}
+
+
+# ---- re-identification: which earlier IN person is this OUT person? ----
+
+_reid = None
+
+
+def reid_available() -> bool:
+    return (settings.data_dir / "models" / settings.reid_model).is_file()
+
+
+def get_reid():
+    """The re-ID model, loaded once per process."""
+    global _reid
+    if _reid is None:
+        _reid = reid.OnnxReid(settings.data_dir / "models" / settings.reid_model, threads=settings.reid_threads)
+    return _reid
+
+
+def ensure_features(db: Session, crops: list[PersonCrop]) -> None:
+    """Compute (and keep) the appearance vector of every picture that has none yet."""
+    import cv2
+
+    todo, imgs = [], []
+    for c in crops:
+        if c.embedding is None and c.file:
+            img = cv2.imread(c.file)
+            if img is not None:
+                todo.append(c)
+                imgs.append(img)
+    if not todo:
+        return
+    for c, f in zip(todo, get_reid().features(imgs)):
+        c.embedding = f
+    db.commit()
+
+
+def suggest_ins(db: Session, out: PersonCrop, n: int = 3) -> list[dict]:
+    """The n earlier IN pictures of the same video that look most like this OUT picture, best first:
+    [{id, score, time_s, taken}] (taken = the OUT picture that already claimed that IN, if any)."""
+    if out.video_id is None:
+        return []
+    group = list(db.scalars(select(PersonCrop).where(PersonCrop.video_id == out.video_id,
+                                                      PersonCrop.direction.in_(("in", "out")))))
+    ins = [c for c in group if c.direction == "in" and c.time_s < out.time_s]
+    if not ins:
+        return []
+    ensure_features(db, [out, *ins])
+    if out.embedding is None:
+        return []
+    claimed = {c.matched_crop_id: c.id for c in group if c.matched_crop_id and c.id != out.id}
+    return reid.rank_ins(out.embedding, out.time_s,
+                         [{"id": c.id, "time_s": c.time_s, "feat": c.embedding, "taken": claimed.get(c.id)} for c in ins],
+                         settings.reid_colour_weight, n)
+
+
+def set_match(db: Session, out: PersonCrop, target: PersonCrop | None, rank: int | None) -> None:
+    """A person confirmed which IN picture this OUT picture is (target), or that there is none (target None)."""
+    out.matched_crop_id = target.id if target else None
+    out.match_source = "reviewer" if target else "none"
+    out.match_rank = rank if target else None
+    db.commit()
+
+
+def clear_match(db: Session, out: PersonCrop) -> None:
+    out.matched_crop_id = out.match_source = out.match_rank = None
+    db.commit()
 

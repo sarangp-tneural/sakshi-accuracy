@@ -101,9 +101,12 @@ def _markings_json(db: Session, v) -> str:
     by_id = {t.id: t.label for t in types}
     crops = {c.mark_id: c for c in db.scalars(select(PersonCrop).where(PersonCrop.video_id == v.id, PersonCrop.mark_id.is_not(None)))}
 
+    by_crop_id = {c.id: c for c in crops.values()}
+
     def mark_json(m):
         d = {"time_s": m.time_s, "label": by_id[m.marking_type_id], "x": m.x, "y": m.y, "created_at": m.created_at.isoformat()}
-        person = person_store.export_person(crops.get(m.id))
+        c = crops.get(m.id)
+        person = person_store.export_person(c, by_crop_id.get(c.matched_crop_id) if c else None)
         if person:
             d["person"] = person  # the picture of who it was travels with the mark
         return d

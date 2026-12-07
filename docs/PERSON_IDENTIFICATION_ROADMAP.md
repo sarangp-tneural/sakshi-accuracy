@@ -158,6 +158,15 @@ Build only the method chosen in Stage 1. Keep the model behind one function so i
 | 4 | Dialog slows down counting | It is a review step only; never auto-open it while counting |
 | 5 | Crops piling up (they now outlive videos) | Per-crop, per-video and per-project delete; disk-use note in the deploy doc; project delete removes files |
 
+## Stage 6: Re-identification (which earlier IN person is this OUT person?)
+
+**Status (2026-12-07): built and checked in the real app; accuracy on real pairs is NOT measured yet.** The computer **suggests, a person always confirms** (nothing is matched by itself). In this project people leave seen from behind, so faces are not used: a small pedestrian re-ID model (OSNet x0.25 trained on MSMT17, MIT licence, 0.9 MB, ONNX on the CPU, about 5 ms per photo) turns each photo into an appearance vector from clothes, build and bags, and clothing-colour histograms (steady front-to-back) are blended in (`reid_colour_weight`, 0.3 until measured). Only IN people of the **same video seen before the OUT** are candidates; an IN already matched to another OUT is shown lower ("already matched to OUT 00:30"), never hidden. Other projects may look different (front views, uniforms), so the check is always manual and the "first suggestion right" rate is kept (`GET /projects/{id}/people-stats`: `matched`, `match_first_right`).
+
+- **Screen:** People timeline > **Match OUT to IN (n)** opens a card at the bottom: the OUT photo on the left, up to 3 IN suggestions on the right with % alike. Keys: **1-3** same person, **0** or **N** nobody, **S** or Space skip, **Backspace** undo, **V** show the video at that moment, **Esc** close. It moves to the next OUT by itself and shows each OUT's moment in the video. Matched photos show a link badge ("= IN 00:10"); click it to outline both photos.
+- **Backend:** `app/vision/reid.py` (model, colour, blend, ranking), `person_store` (vectors are computed when first needed and kept in `person_crops.embedding`), migration `0016` (`matched_crop_id`, `match_source` reviewer|none, `match_rank`), `GET /person-crops/{id}/suggestions`, `PUT/DELETE /person-crops/{id}/match`. The pair travels in the markings file (named by the IN mark's time). Deleting the IN photo makes its OUT "not checked" again.
+- **Model file:** `data/models/osnet_x0_25_msmt17.onnx` (from huggingface `anriha/osnet_x0_25_msmt17`; copy it next to `yolo11n.onnx` on the server). Without it the button is hidden and the API says `available: false`.
+- **To do:** measure on real pairs with `scripts/spike_reid.py --pairs pairs.json` (same-person OUT/IN ids) and tune `reid_colour_weight`; try a bigger OSNet if the top-3 rate is low. A video with three IN and one OUT, as the first test video had, is too small to measure.
+
 ## Definition of done for the whole feature
 - A reviewer can open any mark and see who it was, or pick the right person in two clicks.
 - The computer marks the person itself and draws the box on the video; when unsure, the reviewer clicks one of two or three boxes.

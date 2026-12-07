@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import JSON, BigInteger, Boolean, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -157,6 +157,12 @@ class PersonCrop(Base):
     source: Mapped[str] = mapped_column(String(8), default="auto")  # auto: the computer was sure | reviewer: a person chose
     overridden: Mapped[bool] = mapped_column(Boolean, default=False)  # the reviewer chose someone other than the computer's first pick
     file: Mapped[str] = mapped_column(String(500))  # path of the JPEG, under data/people/{project_id}/
+    # re-identification (OUT pictures): the appearance vector of the picture, computed when first needed
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # which earlier IN picture this OUT person is, as confirmed by a person (match_source 'reviewer'), or 'none' = checked, nobody
+    matched_crop_id: Mapped[int | None] = mapped_column(ForeignKey("person_crops.id", ondelete="SET NULL"), nullable=True)
+    match_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    match_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # which suggestion was confirmed (1 = the computer's first)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

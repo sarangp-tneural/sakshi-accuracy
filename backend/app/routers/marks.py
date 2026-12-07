@@ -192,8 +192,13 @@ def import_marks(video_id: int, body: MarkingsImportIn, db: Session = Depends(ge
     people = 0
     if with_people:
         db.flush()  # the marks need their ids
+        restored = []
         for mk, m, label in with_people:
-            if person_store.restore_person(db, v.project_id, mk, v.name, label, m.person):
+            crop = person_store.restore_person(db, v.project_id, mk, v.name, label, m.person)
+            if crop:
                 people += 1
+                restored.append((crop, m.person))
+        db.flush()
+        person_store.link_restored_matches(restored)
     db.commit()
     return MarkingsImportOut(imported=imported, skipped=skipped, created_types=created, people=people)

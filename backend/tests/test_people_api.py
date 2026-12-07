@@ -225,7 +225,7 @@ def test_video_people_in_one_request(client, auth, run_tasks, monkeypatch):
     r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
     assert len(r["crops"]) == 2 and r["needs_choice"] == []
     other_vid = setup(client, auth)[1]                       # another video's people never leak in
-    assert client.get(f"/api/videos/{other_vid}/people", headers=auth).json() == {"crops": [], "needs_choice": [], "running": [], "searched_empty": []}
+    assert client.get(f"/api/videos/{other_vid}/people", headers=auth).json() == {"crops": [], "needs_choice": [], "running": [], "searched_empty": [], "reid": False}
     assert client.get(f"/api/videos/{vid}/people", headers=make_user("o@x.com")[1]).status_code == 404
     assert client.get(f"/api/videos/{vid}/people").status_code == 401
 
@@ -330,14 +330,14 @@ def test_identify_all_runs_through_and_skips_what_is_saved_or_waiting(client, au
 # ---- how often the first pick was right ----
 def test_people_stats_count_auto_confirmed_and_corrected(client, auth, run_tasks):
     pid, vid = setup(client, auth)
-    assert client.get(f"/api/projects/{pid}/people-stats", headers=auth).json() == {"total": 0, "auto": 0, "confirmed": 0, "corrected": 0, "first_pick_right": None}
+    assert client.get(f"/api/projects/{pid}/people-stats", headers=auth).json() == {"total": 0, "auto": 0, "confirmed": 0, "corrected": 0, "first_pick_right": None, "matched": 0, "match_first_right": None}
     mk(client, auth, vid, 3.0, "Male IN")                                    # saved by itself
     b = mk(client, auth, vid, 3.5, "Male OUT").json()                       # unsure: the reviewer takes the first pick
     c = mk(client, auth, vid, 4.0, "Female OUT").json()                     # unsure: the reviewer takes the second
     client.put(f"/api/marks/{b['id']}/person", json={"rank": 1}, headers=auth)
     client.put(f"/api/marks/{c['id']}/person", json={"rank": 2}, headers=auth)
     st = client.get(f"/api/projects/{pid}/people-stats", headers=auth).json()
-    assert st == {"total": 3, "auto": 1, "confirmed": 1, "corrected": 1, "first_pick_right": 0.6667}
+    assert st == {"total": 3, "auto": 1, "confirmed": 1, "corrected": 1, "first_pick_right": 0.6667, "matched": 0, "match_first_right": None}
     assert client.get(f"/api/projects/{pid}/people-stats", headers=make_user("o4@x.com")[1]).status_code == 404
     assert client.get(f"/api/projects/{pid}/people-stats").status_code == 401
 

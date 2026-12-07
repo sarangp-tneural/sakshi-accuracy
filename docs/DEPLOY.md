@@ -167,6 +167,8 @@ When updating an existing server, also change `sakshi-worker.service` to end wit
 #    then copy it to the server:
 mkdir -p /opt/sakshi-verify/data/models
 scp data/models/yolo11n.onnx sarang@SERVER:/opt/sakshi-verify/data/models/
+#    and, to match OUT people with earlier IN people (optional; MIT licence, 0.9 MB, huggingface anriha/osnet_x0_25_msmt17):
+scp data/models/osnet_x0_25_msmt17.onnx sarang@SERVER:/opt/sakshi-verify/data/models/
 # 2. The worker
 sudo tee /etc/systemd/system/sakshi-vision.service > /dev/null <<'EOF'
 [Unit]

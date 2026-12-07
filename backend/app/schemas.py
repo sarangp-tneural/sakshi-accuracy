@@ -272,6 +272,8 @@ class PersonCropOut(BaseModel):
     track: list[list[float]]
     source: str  # auto | reviewer
     overridden: bool
+    matched_crop_id: int | None = None  # OUT pictures: the earlier IN picture a person confirmed as the same person
+    match_source: str | None = None  # reviewer (matched) | none (checked, nobody) | null (not checked yet)
     created_at: datetime
 
 
@@ -288,6 +290,26 @@ class VideoPeopleOut(BaseModel):
     needs_choice: list[int]  # marks with candidates waiting for a choice
     running: list[int]  # marks being looked at right now
     searched_empty: list[int] = []  # marks that were looked at and nobody was found
+    reid: bool = False  # the re-identification model is installed, so OUT people can be matched with IN people
+
+
+class ReidSuggestionOut(BaseModel):
+    crop_id: int  # the IN picture
+    score: float
+    time_s: float
+    taken_by: int | None = None  # another OUT picture already matched with this IN picture
+
+
+class ReidSuggestionsOut(BaseModel):
+    available: bool  # false: the re-identification model is not installed
+    matched_crop_id: int | None = None
+    match_source: str | None = None
+    suggestions: list[ReidSuggestionOut] = []
+
+
+class MatchIn(BaseModel):
+    in_crop_id: int | None = None  # null: a person checked and there is no matching IN person
+    rank: int | None = Field(default=None, ge=1, le=9)  # which suggestion it was, for the accuracy numbers
 
 
 class PersonChoiceIn(BaseModel):
@@ -308,6 +330,10 @@ class MarkingsFilePerson(BaseModel):
     source: Literal["auto", "reviewer"] = "reviewer"
     overridden: bool = False
     image: str = Field(max_length=500_000)  # base64 of the JPEG
+    # OUT pictures: which IN person it is, named by that IN mark's time (the pair survives export -> import)
+    match_in_time_s: float | None = None
+    match_source: Literal["reviewer", "none"] | None = None
+    match_rank: int | None = Field(default=None, ge=1, le=9)
 
     @model_validator(mode="after")
     def _inside(self):
@@ -359,6 +385,8 @@ class PersonStatsOut(BaseModel):
     confirmed: int  # a person chose the computer's first pick
     corrected: int  # a person chose someone else
     first_pick_right: float | None  # (auto + confirmed) / total, None with no pictures yet
+    matched: int = 0  # OUT people a person matched with an IN person
+    match_first_right: float | None = None  # how often that was the computer's first suggestion
 
 
 class SakshiIO(BaseModel):

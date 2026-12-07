@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     person_after_s: float = 0.5
     person_max_candidates: int = 3
     person_threads: int = 2  # CPU threads for detection: the server also records and converts
+    # matching an OUT person with an earlier IN person (app/vision/reid.py): another ONNX file in data_dir/models/
+    reid_model: str = "osnet_x0_25_msmt17.onnx"
+    reid_colour_weight: float = 0.3  # how much clothing colour counts next to the model (0..1)
+    reid_threads: int = 1
     cors_origins: list[str] = ["http://localhost:5173"]
     celery_eager: bool = False  # tests run tasks inline
 

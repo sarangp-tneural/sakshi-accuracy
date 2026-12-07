@@ -10,7 +10,8 @@ from .. import control, person_store, worker
 from ..db import get_db
 from ..deps import current_user, get_mark, get_person_crop, get_project, get_video
 from ..models import Mark, MarkingType, PersonCrop, Project, User, Video
-from ..schemas import PersonCandidateOut, PersonChoiceIn, PersonCropOut, PersonStateOut, PersonStatsOut, VideoPeopleOut
+from ..schemas import (MatchIn, PersonCandidateOut, PersonChoiceIn, PersonCropOut, PersonStateOut, PersonStatsOut,
+                       ReidSuggestionOut, ReidSuggestionsOut, VideoPeopleOut)
 
 router = APIRouter(tags=["people"])
 
@@ -66,7 +67,8 @@ def video_people(video_id: int, db: Session = Depends(get_db), user: User = Depe
         elif data:
             empty.append(mid)
     return VideoPeopleOut(crops=[PersonCropOut.model_validate(c) for c in crops], needs_choice=needs,
-                          running=[m for m in mark_ids if m in running], searched_empty=empty)
+                          running=[m for m in mark_ids if m in running], searched_empty=empty,
+                          reid=person_store.reid_available())
 
 
 BATCH_TTL_S = 6 * 3600  # a long queue of marks must not lose its place because the flags expired
@@ -185,3 +187,39 @@ def delete_video_crops(video_id: int, db: Session = Depends(get_db), user: User 
     get_video(db, user, video_id)
     for c in db.scalars(select(PersonCrop).where(PersonCrop.video_id == video_id)).all():
         person_store.delete_crop(db, c)
+
+
+# ---- which earlier IN person is this OUT person? (re-identification; a person always confirms) ----
+
+def _out_crop(db: Session, user: User, crop_id: int) -> PersonCrop:
+    c = get_person_crop(db, user, crop_id)
+    if c.direction != "out":
+        raise HTTPException(409, "Only OUT people can be matched with an earlier IN person")
+    return c
+
+
+@router.get("/person-crops/{crop_id}/suggestions", response_model=ReidSuggestionsOut)
+def suggestions(crop_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = _out_crop(db, user, crop_id)
+    out = ReidSuggestionsOut(available=person_store.reid_available(), matched_crop_id=c.matched_crop_id, match_source=c.match_source)
+    if out.available:
+        out.suggestions = [ReidSuggestionOut(crop_id=r["id"], score=r["score"], time_s=r["time_s"], taken_by=r["taken"])
+                           for r in person_store.suggest_ins(db, c)]
+    return out
+
+
+@router.put("/person-crops/{crop_id}/match", response_model=PersonCropOut)
+def set_match(crop_id: int, body: MatchIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = _out_crop(db, user, crop_id)
+    target = None
+    if body.in_crop_id is not None:
+        target = db.get(PersonCrop, body.in_crop_id)
+        if not target or target.project_id != c.project_id or target.video_id != c.video_id or target.direction != "in" or target.id == c.id:
+            raise HTTPException(422, "That is not an IN picture of the same video")
+    person_store.set_match(db, c, target, body.rank)
+    return PersonCropOut.model_validate(c)
+
+
+@router.delete("/person-crops/{crop_id}/match", status_code=204)
+def clear_match(crop_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    person_store.clear_match(db, _out_crop(db, user, crop_id))
