@@ -39,7 +39,7 @@ export default function GroupCard({ group: g, cameras, now, starting, onStart, o
         {g.same_event && <span className="badge unknown" title="Different angles of the same moment: can be counted together">same event</span>}
         <RowMenu label={`More actions for group ${g.name}`} items={[{ label: "Edit group…", onSelect: onEdit }, { label: "Delete group…", danger: true, onSelect: onDelete }]} />
       </div>
-      <code className="cammask" title={cameras.map((c) => c.name).join(", ")}>{cameras.map((c) => c.name).join(" + ") || "No cameras left"}</code>
+      <code className="cammask" title={cameras.map((c) => c.name).join(", ")}>{cameras.length} cameras: {cameras.map((c) => c.name).join(" + ") || "none left"}</code>
       <p className="small muted camlast">{last ? `Last recorded ${fmtDateShort(last)}` : "Never recorded"}</p>
       {g.last_run && g.last_run.video_ids.length >= 2 && !first && (
         <p className="small camlast">
@@ -62,7 +62,7 @@ export default function GroupCard({ group: g, cameras, now, starting, onStart, o
           <Button variant="primary" disabled={starting || cameras.length < 2 || other.length > 0}
             title={other.length ? `${other.map((c) => c.name).join(", ")} is recording on its own` : cameras.length < 2 ? "A group needs at least two cameras" : undefined}
             onClick={() => { onStart(m); setMinutes(null); }}>
-            {starting ? "Starting…" : <><span className="rec-dot sm" aria-hidden /> {startLabel(m)} · {cameras.length} cameras</>}
+            {starting ? "Starting…" : <><span className="rec-dot sm" aria-hidden /> {startLabel(m)}</>}
           </Button>
           <label className="sr-only" htmlFor={selectId}>Length of this recording</label>
           <select id={selectId} value={m} disabled={starting} onChange={(e) => setMinutes(Number(e.target.value))}>

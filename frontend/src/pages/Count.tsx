@@ -607,17 +607,17 @@ export default function Count() {
               <span className="vmeta">
                 {duration > 0 && <span className="num">{fmtTime(duration)}</span>}
                 <span>{video.source === "rtsp" ? "RTSP recording" : "upload"}</span>
-                {video.group_id != null && followers.length === 0 && <>
-                  <Button size="sm" variant="primary" onClick={() => openGroupTogether("count")} title="Count this video and the cameras it was recorded together with, at once">Count together</Button>
-                  <Button size="sm" onClick={() => openGroupTogether("watch")} title="Only watch them side by side">⧉ Side by side</Button>
-                </>}
-                {followers.length > 0 && <span className="badge unknown" title="One key press marks every camera shown. Edits, deletes and points only change the main video.">Counting together · {followers.length + 1} cameras</span>}
-                {followers.length > 0 && <Link className="btn sm" to={`/compare?ids=${[id, ...withIds].join(",")}`} title="Only watch them side by side">Watch only</Link>}
                 {noVideo && <span className="vremoved" title="The video file was deleted to free space">Video removed</span>}
                 {video.status === "partial" && <span className="badge partial" title={video.status_reason ?? ""}>partial recording</span>}
               </span>
             </div>
             <div className="head-tools">
+              {video.group_id != null && followers.length === 0 && <>
+                <Button size="sm" variant="primary" onClick={() => openGroupTogether("count")} title="Count this video and the cameras it was recorded together with, at once">Count together</Button>
+                <Button size="sm" onClick={() => openGroupTogether("watch")} title="Only watch them side by side">⧉ Side by side</Button>
+              </>}
+              {followers.length > 0 && <span className="badge unknown" title="One key press marks every camera shown. Edits, deletes and points only change the main video.">Counting together · {followers.length + 1} cameras</span>}
+              {followers.length > 0 && <Link className="btn sm" to={`/compare?ids=${[id, ...withIds].join(",")}`} title="Only watch them side by side">Watch only</Link>}
               {!noVideo && <span className={`kbd-state ${paused ? "off" : "on"}`} role="status"
                 title={paused ? "Single-key shortcuts are paused while you type or rebind. Click the video to resume." : "Counting keys are active"}>
                 {paused ? "⏸ Shortcuts paused" : "⌨ Shortcuts on"}
