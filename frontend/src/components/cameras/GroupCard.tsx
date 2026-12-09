@@ -33,6 +33,7 @@ export default function GroupCard({ group: g, cameras, now, starting, onStart, o
       style={{ background: `hsl(${hue} 70% 50% / 0.14)`, boxShadow: `inset 4px 0 0 hsl(${hue} 70% 45%)` }}>
       <div className="camhead">
         <h3 title={g.name}>{g.name}</h3>
+        {g.area && <span className="badge unknown" title="Area these cameras watch">{g.area}</span>}
         <RowMenu label={`More actions for group ${g.name}`} items={[{ label: "Edit group…", onSelect: onEdit }, { label: "Delete group…", danger: true, onSelect: onDelete }]} />
       </div>
       <code className="cammask" title={cameras.map((c) => c.name).join(", ")}>{cameras.map((c) => c.name).join(" + ") || "No cameras left"}</code>

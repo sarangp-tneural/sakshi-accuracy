@@ -7,6 +7,7 @@ import { useToast } from "../ui/Toast";
 /** Edit a saved group: rename it and tick which cameras belong to it (add an extra one, or remove one). */
 export default function GroupDialog({ group, cameras, onSaved, onClose }: { group: CameraGroup; cameras: Camera[]; onSaved: () => void; onClose: () => void }) {
   const [name, setName] = useState(group.name);
+  const [area, setArea] = useState(group.area ?? "");
   const [ids, setIds] = useState<number[]>(group.camera_ids);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -19,7 +20,7 @@ export default function GroupDialog({ group, cameras, onSaved, onClose }: { grou
     if (problem) return setErr(problem);
     setBusy(true); setErr("");
     try {
-      await api.updateCameraGroup(group.id, { name: name.trim(), camera_ids: ids });
+      await api.updateCameraGroup(group.id, { name: name.trim(), area: area.trim(), camera_ids: ids });
       toast.success("Group updated");
       onSaved(); onClose();
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
@@ -30,6 +31,9 @@ export default function GroupDialog({ group, cameras, onSaved, onClose }: { grou
       <form className="stack" onSubmit={submit} noValidate>
         <Field label="Name" htmlFor="grp-name" error={null}>
           <input id="grp-name" type="text" maxLength={100} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+        </Field>
+        <Field label="Area (optional)" htmlFor="grp-area" error={null} hint="Where these cameras look, for example Entrance, when they are different angles of one position.">
+          <input id="grp-area" type="text" maxLength={100} autoComplete="off" value={area} placeholder="Entrance" onChange={(e) => setArea(e.target.value)} />
         </Field>
         <fieldset className="stack" style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="label">Cameras in this group</legend>

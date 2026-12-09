@@ -23,7 +23,7 @@ export function videoDetails(v: Video, now: number): Detail[] {
 
   if (isRtsp) {
     if (v.camera_name) out.push({ label: "Camera", value: v.camera_name });
-    if (v.group_id != null) out.push({ label: "Recorded together", value: `${groupTag(v)} · ${v.group_size ?? 2} cameras` + (v.sync_offset_s ? ` · skip first ${v.sync_offset_s.toFixed(1)} s to line up` : "") });
+    if (v.group_id != null) out.push({ label: "Recorded together", value: `${groupTag(v)}${v.group_area ? ` · ${v.group_area}` : ""} · ${v.group_size ?? 2} cameras` + (v.sync_offset_s ? ` · skip first ${v.sync_offset_s.toFixed(1)} s to line up` : "") });
     if (v.rtsp_url_masked) out.push({ label: "Stream", value: v.rtsp_url_masked, wide: true, mono: true });
     out.push({ label: "Requested", value: fmtDateTime(v.created_at) });
     const startedMs = v.started_at ? new Date(v.started_at).getTime() : null;

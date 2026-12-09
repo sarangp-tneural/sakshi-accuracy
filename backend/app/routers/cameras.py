@@ -198,7 +198,7 @@ def record_cameras_together(project_id: int, body: RecordCamerasIn, db: Session 
         if err := rtsp.validate_minutes(minutes):
             raise HTTPException(422, err)
         storage.ensure_disk_space(len(cams) * minutes * settings.rtsp_bytes_per_minute)
-        group = RecordingGroup(project_id=project_id, minutes=minutes, name=(body.name or "").strip() or None)
+        group = RecordingGroup(project_id=project_id, minutes=minutes, name=(body.name or "").strip() or None, area=(body.area or "").strip() or None)
         db.add(group)
         db.flush()
         label = db.scalar(select(func.to_char(func.now(), "YYYY-MM-DD HH24:MI")))
@@ -244,7 +244,7 @@ def _group_out(db: Session, groups: list[CameraGroup]) -> list[CameraGroupOut]:
     for gid, cid in db.execute(select(CameraGroupMember.group_id, CameraGroupMember.camera_id)
                                .where(CameraGroupMember.group_id.in_(list(members))).order_by(CameraGroupMember.camera_id)):
         members[gid].append(cid)
-    return [CameraGroupOut(id=g.id, name=g.name, camera_ids=members[g.id]) for g in groups]
+    return [CameraGroupOut(id=g.id, name=g.name, area=g.area, camera_ids=members[g.id]) for g in groups]
 
 
 @router.get("/projects/{project_id}/camera-groups", response_model=list[CameraGroupOut])
@@ -266,7 +266,7 @@ def create_camera_group(project_id: int, body: CameraGroupIn, db: Session = Depe
         raise HTTPException(404, "Camera not found")
     if db.scalar(select(CameraGroup.id).where(CameraGroup.project_id == project_id, func.lower(CameraGroup.name) == name.lower())):
         raise HTTPException(409, "A group with this name already exists")
-    g = CameraGroup(project_id=project_id, name=name)
+    g = CameraGroup(project_id=project_id, name=name, area=(body.area or "").strip() or None)
     db.add(g)
     db.flush()
     db.add_all(CameraGroupMember(group_id=g.id, camera_id=i) for i in ids)
@@ -288,6 +288,8 @@ def update_camera_group(group_id: int, body: CameraGroupPatch, db: Session = Dep
         if db.scalar(select(CameraGroup.id).where(CameraGroup.project_id == g.project_id, CameraGroup.id != g.id, func.lower(CameraGroup.name) == name.lower())):
             raise HTTPException(409, "A group with this name already exists")
         g.name = name
+    if body.area is not None:
+        g.area = body.area.strip() or None
     if body.camera_ids is not None:
         ids = set(body.camera_ids)
         if len(ids) < 2:

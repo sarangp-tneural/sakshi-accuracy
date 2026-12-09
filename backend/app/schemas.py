@@ -127,6 +127,7 @@ class VideoOut(BaseModel):
     group_id: int | None = None  # recorded together with other cameras
     group_name: str | None = None  # what to call that session: the saved group's name, else "Together"
     group_size: int | None = None  # how many cameras were recorded in it
+    group_area: str | None = None
     group_no: int | None = None  # which recording of that group this is: 1 for the first time, 2 for the next...
     group_at: datetime | None = None  # when this together-recording was started
     sync_offset_s: float | None = None  # seconds into this video where the whole group is on air (skip this much to line up)
@@ -189,21 +190,25 @@ class RecordCamerasIn(BaseModel):
     camera_ids: list[int] = Field(min_length=2, max_length=MAX_GROUP)
     minutes: int | None = None  # default: the shortest saved length among the cameras
     name: str | None = Field(default=None, max_length=100)  # the saved group being recorded, if any
+    area: str | None = Field(default=None, max_length=100)
 
 
 class CameraGroupIn(BaseModel):
     name: str = Field(max_length=100)
+    area: str | None = Field(default=None, max_length=100)  # where these cameras look, e.g. "Entrance"
     camera_ids: list[int] = Field(min_length=2, max_length=MAX_GROUP)
 
 
 class CameraGroupPatch(BaseModel):
     name: str | None = Field(default=None, max_length=100)
+    area: str | None = Field(default=None, max_length=100)  # "" clears it
     camera_ids: list[int] | None = Field(default=None, min_length=2, max_length=MAX_GROUP)
 
 
 class CameraGroupOut(BaseModel):
     id: int
     name: str
+    area: str | None = None
     camera_ids: list[int]
 
 

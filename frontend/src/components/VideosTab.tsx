@@ -74,9 +74,9 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
   const reloadGroups = useCallback(() => { api.cameraGroups(projectId).then(setGroups).catch(() => {}); }, [projectId]);
   useEffect(() => { reloadGroups(); }, [reloadGroups, cameras?.length]); // a deleted camera drops out of its groups
 
-  const saveGroup = async (groupName: string, cams: Camera[]) => {
+  const saveGroup = async (groupName: string, area: string, cams: Camera[]) => {
     try {
-      await api.createCameraGroup(projectId, groupName.trim(), cams.map((c) => c.id));
+      await api.createCameraGroup(projectId, groupName.trim(), cams.map((c) => c.id), area.trim() || undefined);
       toast.success(`Saved group “${groupName.trim()}”`);
       reloadGroups();
       return true;
@@ -85,9 +85,9 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
 
   const deleteGroup = (g: CameraGroup) => { api.deleteCameraGroup(g.id).then(reloadGroups).catch(toast.error); };
 
-  const startTogether = async (cams: Camera[], minutes: number, groupName?: string) => {
+  const startTogether = async (cams: Camera[], minutes: number, group?: CameraGroup) => {
     try {
-      await api.recordCameras(projectId, cams.map((c) => c.id), minutes, groupName);
+      await api.recordCameras(projectId, cams.map((c) => c.id), minutes, group?.name, group?.area);
       toast.success(`Recording ${cams.length} cameras together for ${minutes} min`);
       reload();
     } catch (e) { toast.error(e); }

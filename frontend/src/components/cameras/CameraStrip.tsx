@@ -8,14 +8,14 @@ import CameraCard from "./CameraCard";
 interface Props {
   cameras: Camera[];
   groups: CameraGroup[];
-  onSaveGroup: (name: string, cameras: Camera[]) => Promise<boolean>;
+  onSaveGroup: (name: string, area: string, cameras: Camera[]) => Promise<boolean>;
   onEditGroup: (g: CameraGroup) => void;
   onDeleteGroup: (g: CameraGroup) => void;
   now: number;
   startingId: number | null;
   onAdd: () => void;
   onStart: (c: Camera, minutes: number) => void;
-  onStartTogether: (cameras: Camera[], minutes: number, groupName?: string) => void | Promise<void>;
+  onStartTogether: (cameras: Camera[], minutes: number, group?: CameraGroup) => void | Promise<void>;
   onStopGroup: (groupId: number) => void;
   onStop: (c: Camera) => void;
   onPreview: (c: Camera) => void;
@@ -29,6 +29,7 @@ export default function CameraStrip({ cameras, groups, onSaveGroup, onEditGroup,
   const [startingGroup, setStartingGroup] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [groupName, setGroupName] = useState("");
+  const [groupArea, setGroupArea] = useState("");
   const chosen = cameras.filter((c) => picked.includes(c.id) && !c.recording_status);
   const defaultMin = chosen.length ? Math.min(...chosen.map((c) => c.default_minutes)) : 30;
   if (cameras.length === 0) {
@@ -57,9 +58,11 @@ export default function CameraStrip({ cameras, groups, onSaveGroup, onEditGroup,
             <span className="rec-dot sm" aria-hidden /> Record {chosen.length} together
           </Button>
           {saving ? (
-            <form className="row" onSubmit={async (e) => { e.preventDefault(); if (await onSaveGroup(groupName, chosen)) { setSaving(false); setGroupName(""); setPicked([]); } }}>
+            <form className="row" onSubmit={async (e) => { e.preventDefault(); if (await onSaveGroup(groupName, groupArea, chosen)) { setSaving(false); setGroupName(""); setGroupArea(""); setPicked([]); } }}>
               <label className="sr-only" htmlFor="group-name">Group name</label>
               <input id="group-name" autoFocus value={groupName} maxLength={100} placeholder="Group name" onChange={(e) => setGroupName(e.target.value)} />
+              <label className="sr-only" htmlFor="group-area">Area</label>
+              <input id="group-area" value={groupArea} maxLength={100} placeholder="Area, e.g. Entrance (optional)" onChange={(e) => setGroupArea(e.target.value)} />
               <Button size="sm" variant="primary" type="submit" disabled={!groupName.trim()}>Save</Button>
               <Button size="sm" type="button" onClick={() => setSaving(false)}>Cancel</Button>
             </form>
@@ -71,7 +74,7 @@ export default function CameraStrip({ cameras, groups, onSaveGroup, onEditGroup,
         {groups.map((g) => (
           <GroupCard key={`g${g.id}`} group={g} cameras={cameras.filter((c) => g.camera_ids.includes(c.id))} now={now}
             starting={startingGroup === g.id}
-            onStart={(m) => { setStartingGroup(g.id); Promise.resolve(onStartTogether(cameras.filter((c) => g.camera_ids.includes(c.id)), m, g.name)).finally(() => setStartingGroup(null)); }}
+            onStart={(m) => { setStartingGroup(g.id); Promise.resolve(onStartTogether(cameras.filter((c) => g.camera_ids.includes(c.id)), m, g)).finally(() => setStartingGroup(null)); }}
             onStopGroup={onStopGroup} onEdit={() => onEditGroup(g)} onDelete={() => onDeleteGroup(g)} />
         ))}
         {cameras.map((c) => (

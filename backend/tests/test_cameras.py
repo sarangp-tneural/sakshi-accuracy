@@ -383,3 +383,15 @@ def test_videos_recorded_together_carry_the_group_name(client, auth, pid, queued
     items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
     gate = [v for v in items if v["group_name"] == "Gate"]
     assert len(gate) == 4 and sorted(v["group_no"] for v in gate) == [1, 1, 2, 2] and len({v["group_id"] for v in gate}) == 2
+
+
+def test_group_area_is_saved_and_travels_to_the_videos(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    g = client.post(f"/api/projects/{pid}/camera-groups", json={"name": "Gate", "area": " Entrance ", "camera_ids": [a, b]}, headers=auth).json()
+    assert g["area"] == "Entrance"
+    assert client.patch(f"/api/camera-groups/{g['id']}", json={"area": "Exit"}, headers=auth).json()["area"] == "Exit"
+    client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "name": "Gate", "area": "Exit"}, headers=auth)
+    items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
+    assert {v["group_area"] for v in items} == {"Exit"}
+    assert client.patch(f"/api/camera-groups/{g['id']}", json={"area": ""}, headers=auth).json()["area"] is None

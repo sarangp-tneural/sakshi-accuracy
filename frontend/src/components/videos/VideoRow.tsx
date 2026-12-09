@@ -80,7 +80,7 @@ function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onImpo
   return (
     <>
       <tr className={openable ? "clickable" : undefined} style={groupTint(v)}
-        title={v.group_id != null ? `Recorded together: ${groupTag(v)}${v.group_at ? ` · ${fmtDateShort(v.group_at)}` : ""}. Rows with this colour belong together.` : undefined}
+        title={v.group_id != null ? `Recorded together: ${groupTag(v)}${v.group_area ? ` (${v.group_area})` : ""}${v.group_at ? ` · ${fmtDateShort(v.group_at)}` : ""}. Rows with this colour belong together.` : undefined}
         onClick={(e) => {
           if (!openable) return;
           if ((e.target as HTMLElement).closest("a, button, input, select, textarea, [role=menu]")) return; // those do their own thing
