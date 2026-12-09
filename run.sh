@@ -54,7 +54,7 @@ export API_PORT  # the Vite dev server proxies /api to it
 (cd backend && exec uv run uvicorn app.main:app --port "$API_PORT" --reload </dev/null) & pids+=($!)
 # Three workers: one records, one makes the playable copies, one finds the person behind a mark (those two ONE at a time,
 # so heavy jobs never fight over the CPU).
-(cd backend && exec uv run celery -A app.worker.celery worker -l info -c 4 -Q celery -n recorder@%h </dev/null) & pids+=($!)
+(cd backend && exec uv run celery -A app.worker.celery worker -l info -c 8 -Q celery -n recorder@%h </dev/null) & pids+=($!)
 (cd backend && exec uv run celery -A app.worker.celery worker -l info -c 1 -Q media -n media@%h </dev/null) & pids+=($!)
 (cd backend && exec uv run celery -A app.worker.celery worker -l info -c 1 -Q vision -n vision@%h </dev/null) & pids+=($!)
 (cd frontend && exec npm run dev -- --host --port "$WEB_PORT" --strictPort </dev/null) & pids+=($!)

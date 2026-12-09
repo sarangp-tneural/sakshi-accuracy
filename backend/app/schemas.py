@@ -85,6 +85,9 @@ class RoiIn(BaseModel):
     roi: Roi | None = None  # null = the whole frame
 
 
+MAX_GROUP = 8  # the recorder worker runs this many recordings at once
+
+
 class VideoOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -121,6 +124,12 @@ class VideoOut(BaseModel):
     sakshi_entered: bool = False
     camera_id: int | None = None
     camera_name: str | None = None
+    group_id: int | None = None  # recorded together with other cameras
+    group_name: str | None = None  # what to call that session: the saved group's name, else "Together"
+    group_size: int | None = None  # how many cameras were recorded in it
+    group_no: int | None = None  # which recording of that group this is: 1 for the first time, 2 for the next...
+    group_at: datetime | None = None  # when this together-recording was started
+    sync_offset_s: float | None = None  # seconds into this video where the whole group is on air (skip this much to line up)
     video_removed_at: datetime | None = None  # the video file was deleted to free space; everything else stays
     disk_bytes: int | None = None  # what the video files take on disk now (None once removed or if there are none)
     lines: list[VirtualLine] = []
@@ -169,10 +178,38 @@ class CameraOut(BaseModel):
     recording_started_at: datetime | None = None
     recording_created_at: datetime | None = None
     recording_minutes: int | None = None
+    recording_group_id: int | None = None  # set when the recording in progress is part of a group
 
 
 class RecordCameraIn(BaseModel):
     minutes: int | None = None  # default: the camera's saved length
+
+
+class RecordCamerasIn(BaseModel):
+    camera_ids: list[int] = Field(min_length=2, max_length=MAX_GROUP)
+    minutes: int | None = None  # default: the shortest saved length among the cameras
+    name: str | None = Field(default=None, max_length=100)  # the saved group being recorded, if any
+
+
+class CameraGroupIn(BaseModel):
+    name: str = Field(max_length=100)
+    camera_ids: list[int] = Field(min_length=2, max_length=MAX_GROUP)
+
+
+class CameraGroupPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=100)
+    camera_ids: list[int] | None = Field(default=None, min_length=2, max_length=MAX_GROUP)
+
+
+class CameraGroupOut(BaseModel):
+    id: int
+    name: str
+    camera_ids: list[int]
+
+
+class RecordingGroupOut(BaseModel):
+    id: int
+    videos: list[VideoOut]
 
 
 class RtspIn(BaseModel):

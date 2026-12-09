@@ -23,6 +23,7 @@ export function videoDetails(v: Video, now: number): Detail[] {
 
   if (isRtsp) {
     if (v.camera_name) out.push({ label: "Camera", value: v.camera_name });
+    if (v.group_id != null) out.push({ label: "Recorded together", value: `${groupTag(v)} · ${v.group_size ?? 2} cameras` + (v.sync_offset_s ? ` · skip first ${v.sync_offset_s.toFixed(1)} s to line up` : "") });
     if (v.rtsp_url_masked) out.push({ label: "Stream", value: v.rtsp_url_masked, wide: true, mono: true });
     out.push({ label: "Requested", value: fmtDateTime(v.created_at) });
     const startedMs = v.started_at ? new Date(v.started_at).getTime() : null;
@@ -110,4 +111,17 @@ export function videoDetails(v: Video, now: number): Detail[] {
   } else if (v.status_reason) out.push({ label: v.status === "failed" ? "Why it failed" : v.status === "partial" ? "Why it is partial" : "Note", value: v.status_reason, wide: true,
     tone: v.status === "failed" ? "bad" : v.status === "partial" ? "warn" : undefined });
   return out;
+}
+
+
+/** "Gate #2": which time this saved group was recorded together. Each recording is its own set, even from the same group. */
+export function groupTag(v: Video): string {
+  return `${v.group_name ?? "Together"}${v.group_no ? ` #${v.group_no}` : ""}`;
+}
+
+/** Rows recorded together in one go share a colour; each go gets its own, even from the same saved group. */
+export function groupTint(v: Video): { background: string; boxShadow: string } | undefined {
+  if (v.group_id == null) return undefined;
+  const hue = (v.group_id * 67) % 360;
+  return { background: `hsl(${hue} 70% 50% / 0.14)`, boxShadow: `inset 4px 0 0 hsl(${hue} 70% 45%)` };
 }

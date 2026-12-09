@@ -7,12 +7,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import rtsp
+from .. import control, liveness, rtsp, storage, worker
+from ..orphans import settle_orphan
 from ..db import get_db
+from ..config import settings
 from ..deps import current_user, get_camera, get_project
-from ..models import Camera, User, Video
+from ..models import Camera, CameraGroup, CameraGroupMember, RecordingGroup, User, Video
 from ..recording import start_recording
-from ..schemas import CameraIn, CameraOut, CameraPatch, LinesIn, RecordCameraIn, RoiIn, VideoOut
+from ..schemas import CameraGroupIn, CameraGroupPatch, CameraGroupOut, CameraIn, CameraOut, CameraPatch, LinesIn, RecordCameraIn, RecordCamerasIn, RecordingGroupOut, RoiIn, VideoOut
 
 router = APIRouter(tags=["cameras"])
 
@@ -55,13 +57,14 @@ def _out(db: Session, cams: list[Camera]) -> list[CameraOut]:
     for cid, last in db.execute(select(Video.camera_id, func.max(func.coalesce(Video.started_at, Video.created_at)))
                                 .where(Video.camera_id.in_(ids)).group_by(Video.camera_id)):
         by_id[cid].last_recorded_at = last
-    for cid, vid, status, started, created, minutes, note in db.execute(
-        select(Video.camera_id, Video.id, Video.status, Video.started_at, Video.created_at, Video.rtsp_minutes, Video.status_reason)
+    for cid, vid, status, started, created, minutes, note, gid in db.execute(
+        select(Video.camera_id, Video.id, Video.status, Video.started_at, Video.created_at, Video.rtsp_minutes, Video.status_reason, Video.group_id)
         .where(Video.camera_id.in_(ids), Video.status.in_(ACTIVE)).order_by(Video.id.desc())
     ):
         o = by_id[cid]
         o.recording_video_id, o.recording_status, o.recording_note = vid, status, note  # the oldest active one wins
         o.recording_started_at, o.recording_created_at, o.recording_minutes = started, created, minutes
+        o.recording_group_id = gid
     return outs
 
 
@@ -170,3 +173,138 @@ def camera_preview(camera_id: int, db: Session = Depends(get_db), user: User = D
     except RuntimeError as e:
         raise HTTPException(502, rtsp.scrub(str(e), link)) from None
     return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/projects/{project_id}/recordings/start", response_model=RecordingGroupOut, status_code=201)
+def record_cameras_together(project_id: int, body: RecordCamerasIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Start several saved cameras at once. All or none: if one is busy or unreadable, nothing starts."""
+    get_project(db, user, project_id)
+    ids = sorted(set(body.camera_ids))
+    if len(ids) < 2:
+        raise HTTPException(422, "Pick at least two different cameras")
+    # lock in id order so two group starts cannot wait on each other
+    cams = db.scalars(select(Camera).where(Camera.id.in_(ids), Camera.project_id == project_id).order_by(Camera.id).with_for_update()).all()
+    if len(cams) != len(ids):
+        db.rollback()
+        raise HTTPException(404, "Camera not found")
+    busy = db.scalars(select(Video.camera_id).where(Video.camera_id.in_(ids), Video.status.in_(ACTIVE))).all()
+    if busy:
+        names = ", ".join(c.name for c in cams if c.id in set(busy))
+        db.rollback()
+        raise HTTPException(409, f"Already recording: {names}")
+    minutes = body.minutes if body.minutes is not None else min(c.default_minutes for c in cams)
+    try:
+        links = {c.id: _saved_link(c) for c in cams}
+        if err := rtsp.validate_minutes(minutes):
+            raise HTTPException(422, err)
+        storage.ensure_disk_space(len(cams) * minutes * settings.rtsp_bytes_per_minute)
+        group = RecordingGroup(project_id=project_id, minutes=minutes, name=(body.name or "").strip() or None)
+        db.add(group)
+        db.flush()
+        label = db.scalar(select(func.to_char(func.now(), "YYYY-MM-DD HH24:MI")))
+        videos = [start_recording(db, project_id=project_id, url=links[c.id], minutes=minutes, name=f"{c.name} {label}", camera_id=c.id,
+                                  lines=copy.deepcopy(c.lines or []), roi=copy.deepcopy(c.roi), group_id=group.id, check_disk=False, commit=False)
+                  for c in cams]
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    for v in videos:  # queue them back to back, only once every row is saved
+        worker.enqueue(worker.record_rtsp, v.id)
+    for v in videos:
+        db.refresh(v)
+    return RecordingGroupOut(id=group.id, videos=[VideoOut.model_validate(v) for v in videos])
+
+
+@router.post("/recording-groups/{group_id}/stop", response_model=RecordingGroupOut)
+def stop_group(group_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Stop every camera of the group together (or cancel those still connecting). What was recorded so far is kept."""
+    g = db.get(RecordingGroup, group_id)
+    if not g:
+        raise HTTPException(404, "Recording not found")
+    get_project(db, user, g.project_id)
+    vids = db.scalars(select(Video).where(Video.group_id == group_id).order_by(Video.id)).all()
+    active = [v for v in vids if v.status in ACTIVE]
+    if not active:
+        raise HTTPException(409, "This recording is not running")
+    for v in active:
+        control.request_stop(v.id)
+    live = liveness.live_among([v.id for v in active], worker.celery)
+    if live is not None:
+        for v in active:
+            if v.id not in live:
+                settle_orphan(db, v)
+    for v in vids:
+        db.refresh(v)
+    return RecordingGroupOut(id=g.id, videos=[VideoOut.model_validate(v) for v in vids])
+
+
+def _group_out(db: Session, groups: list[CameraGroup]) -> list[CameraGroupOut]:
+    members: dict[int, list[int]] = {g.id: [] for g in groups}
+    for gid, cid in db.execute(select(CameraGroupMember.group_id, CameraGroupMember.camera_id)
+                               .where(CameraGroupMember.group_id.in_(list(members))).order_by(CameraGroupMember.camera_id)):
+        members[gid].append(cid)
+    return [CameraGroupOut(id=g.id, name=g.name, camera_ids=members[g.id]) for g in groups]
+
+
+@router.get("/projects/{project_id}/camera-groups", response_model=list[CameraGroupOut])
+def list_camera_groups(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    get_project(db, user, project_id)
+    return _group_out(db, list(db.scalars(select(CameraGroup).where(CameraGroup.project_id == project_id).order_by(CameraGroup.name))))
+
+
+@router.post("/projects/{project_id}/camera-groups", response_model=CameraGroupOut, status_code=201)
+def create_camera_group(project_id: int, body: CameraGroupIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Save a set of cameras under a name, to record them together later with one click."""
+    get_project(db, user, project_id)
+    name, ids = body.name.strip(), sorted(set(body.camera_ids))
+    if not name:
+        raise HTTPException(422, "Give the group a name")
+    if len(ids) < 2:
+        raise HTTPException(422, "Pick at least two different cameras")
+    if db.scalar(select(func.count()).select_from(Camera).where(Camera.id.in_(ids), Camera.project_id == project_id)) != len(ids):
+        raise HTTPException(404, "Camera not found")
+    if db.scalar(select(CameraGroup.id).where(CameraGroup.project_id == project_id, func.lower(CameraGroup.name) == name.lower())):
+        raise HTTPException(409, "A group with this name already exists")
+    g = CameraGroup(project_id=project_id, name=name)
+    db.add(g)
+    db.flush()
+    db.add_all(CameraGroupMember(group_id=g.id, camera_id=i) for i in ids)
+    db.commit()
+    return _group_out(db, [g])[0]
+
+
+@router.patch("/camera-groups/{group_id}", response_model=CameraGroupOut)
+def update_camera_group(group_id: int, body: CameraGroupPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Rename a group and/or change which cameras are in it."""
+    g = db.get(CameraGroup, group_id)
+    if not g:
+        raise HTTPException(404, "Group not found")
+    get_project(db, user, g.project_id)
+    if body.name is not None:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(422, "Give the group a name")
+        if db.scalar(select(CameraGroup.id).where(CameraGroup.project_id == g.project_id, CameraGroup.id != g.id, func.lower(CameraGroup.name) == name.lower())):
+            raise HTTPException(409, "A group with this name already exists")
+        g.name = name
+    if body.camera_ids is not None:
+        ids = set(body.camera_ids)
+        if len(ids) < 2:
+            raise HTTPException(422, "Pick at least two different cameras")
+        if db.scalar(select(func.count()).select_from(Camera).where(Camera.id.in_(ids), Camera.project_id == g.project_id)) != len(ids):
+            raise HTTPException(404, "Camera not found")
+        db.query(CameraGroupMember).filter(CameraGroupMember.group_id == g.id).delete()
+        db.add_all(CameraGroupMember(group_id=g.id, camera_id=i) for i in sorted(ids))
+    db.commit()
+    return _group_out(db, [g])[0]
+
+
+@router.delete("/camera-groups/{group_id}", status_code=204)
+def delete_camera_group(group_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    g = db.get(CameraGroup, group_id)
+    if not g:
+        raise HTTPException(404, "Group not found")
+    get_project(db, user, g.project_id)
+    db.delete(g)
+    db.commit()

@@ -15,7 +15,7 @@ from ..recording import start_recording
 from ..config import settings
 from ..db import get_db
 from ..deps import current_user, get_project, get_video
-from ..models import Camera, Mark, Project, SakshiResult, User, Video, now
+from ..models import Camera, Mark, RecordingGroup, Project, SakshiResult, User, Video, now
 from ..sql import sakshi_has_value
 from ..schemas import LinesIn, RoiIn, RtspIn, RtspPreviewIn, VideoFileRemovedOut, VideoListOut, VideoOut
 
@@ -53,6 +53,24 @@ def with_summary(db: Session, videos: list[Video]) -> list[VideoOut]:
         if o.video_removed_at is None:
             size = storage.dir_size(storage.video_path(o.id))
             o.disk_bytes = size or None
+    group_ids = {o.group_id for o in outs if o.group_id}
+    if group_ids:
+        # the whole group is on air from the moment its last camera connected
+        starts = db.execute(select(Video.group_id, func.max(Video.started_at)).where(Video.group_id.in_(group_ids)).group_by(Video.group_id))
+        common = {gid: t for gid, t in starts if t is not None}
+        info = {}
+        for g in db.scalars(select(RecordingGroup).where(RecordingGroup.id.in_(group_ids))):
+            n = db.scalar(select(func.count()).select_from(Video).where(Video.group_id == g.id))
+            # the number counts this group's recordings in the project in order (same saved group, or all unnamed ones)
+            same = RecordingGroup.name == g.name if g.name else RecordingGroup.name.is_(None)
+            no = db.scalar(select(func.count()).select_from(RecordingGroup).where(RecordingGroup.project_id == g.project_id, same, RecordingGroup.id <= g.id))
+            info[g.id] = (g.name, n, no, g.created_at)
+        for o in outs:
+            name, n, no, at = info.get(o.group_id, (None, None, None, None))
+            o.group_name, o.group_size, o.group_no, o.group_at = name or "Together", n, no, at
+            t0, mine = _utc(common.get(o.group_id)), _utc(o.started_at)
+            if t0 and mine:
+                o.sync_offset_s = max(0.0, (t0 - mine).total_seconds())
     cam_ids = {o.camera_id for o in outs if o.camera_id}
     if cam_ids:
         names = dict(db.execute(select(Camera.id, Camera.name).where(Camera.id.in_(cam_ids))).all())

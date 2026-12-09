@@ -9,6 +9,8 @@ interface Props {
   camera: Camera;
   now: number;
   starting: boolean;
+  selected?: boolean;
+  onSelect?: (on: boolean) => void;
   onStart: (minutes: number) => void;
   onStop: () => void;
   onPreview: () => void;
@@ -17,7 +19,7 @@ interface Props {
 }
 
 /** One saved camera: Start records with the saved length. The picker changes it for this run only, then it goes back to the default. */
-export default function CameraCard({ camera: c, now, starting, onStart, onStop, onPreview, onEdit, onDelete }: Props) {
+export default function CameraCard({ camera: c, now, starting, selected, onSelect, onStart, onStop, onPreview, onEdit, onDelete }: Props) {
   const [minutes, setMinutes] = useState(c.default_minutes);
   useEffect(() => { setMinutes(c.default_minutes); }, [c.default_minutes]); // follows Edit
   const selectId = useId();
@@ -26,6 +28,9 @@ export default function CameraCard({ camera: c, now, starting, onStart, onStop, 
   return (
     <article className="camcard" aria-label={`Camera ${c.name}`}>
       <div className="camhead">
+        {onSelect && !status && (
+          <input type="checkbox" checked={!!selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Select ${c.name} to record together`} />
+        )}
         <h3 title={c.name}>{c.name}</h3>
         <RowMenu label={`More actions for camera ${c.name}`} items={[
           { label: "Preview…", onSelect: onPreview },

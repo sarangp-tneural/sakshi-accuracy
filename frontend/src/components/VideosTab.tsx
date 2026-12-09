@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, cameraPreview, type Camera, type Video } from "../api";
+import { api, cameraPreview, type Camera, type CameraGroup, type Video } from "../api";
 import { useCameras } from "../hooks/useCameras";
 import { useNow } from "../hooks/useNow";
 import { useUploads } from "../hooks/useUploads";
@@ -8,6 +8,7 @@ import { useVideoList } from "../hooks/useVideoList";
 import { lastPage, hasActiveFilters, rangeLabel, type StatusKey } from "../lib/videoFilters";
 import { fmtBytes } from "../lib/format";
 import { deleteWarning, isActive, removeFileWarning, stopDialog, stopMessage } from "../lib/videoRow";
+import GroupDialog from "./cameras/GroupDialog";
 import CameraDialog from "./cameras/CameraDialog";
 import CameraPreview from "./cameras/CameraPreview";
 import CameraStrip from "./cameras/CameraStrip";
@@ -68,6 +69,35 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
     finally { setStartingCam(null); reloadCameras(); }
   };
 
+  const [groupEdit, setGroupEdit] = useState<CameraGroup | null>(null);
+  const [groups, setGroups] = useState<CameraGroup[]>([]);
+  const reloadGroups = useCallback(() => { api.cameraGroups(projectId).then(setGroups).catch(() => {}); }, [projectId]);
+  useEffect(() => { reloadGroups(); }, [reloadGroups, cameras?.length]); // a deleted camera drops out of its groups
+
+  const saveGroup = async (groupName: string, cams: Camera[]) => {
+    try {
+      await api.createCameraGroup(projectId, groupName.trim(), cams.map((c) => c.id));
+      toast.success(`Saved group “${groupName.trim()}”`);
+      reloadGroups();
+      return true;
+    } catch (e) { toast.error(e); return false; }
+  };
+
+  const deleteGroup = (g: CameraGroup) => { api.deleteCameraGroup(g.id).then(reloadGroups).catch(toast.error); };
+
+  const startTogether = async (cams: Camera[], minutes: number, groupName?: string) => {
+    try {
+      await api.recordCameras(projectId, cams.map((c) => c.id), minutes, groupName);
+      toast.success(`Recording ${cams.length} cameras together for ${minutes} min`);
+      reload();
+    } catch (e) { toast.error(e); }
+    finally { reloadCameras(); }
+  };
+
+  const stopGroup = (groupId: number) => {
+    api.stopGroup(groupId).then(() => { toast.info("Stopped all cameras. What was recorded is being saved."); reload(); reloadCameras(); }).catch(toast.error);
+  };
+
   const toggleStatus = (s: StatusKey) => update({ status: filters.status.includes(s) ? filters.status.filter((x) => x !== s) : [...filters.status, s] });
   const active = hasActiveFilters(filters);
   const total = data?.total ?? 0;
@@ -84,8 +114,8 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
       } />
 
       {cameras && (
-        <CameraStrip cameras={cameras} now={camNow} startingId={startingCam}
-          onAdd={() => setCamDialog({})} onStart={startCamera}
+        <CameraStrip cameras={cameras} groups={groups} onSaveGroup={saveGroup} onEditGroup={setGroupEdit} onDeleteGroup={deleteGroup} now={camNow} startingId={startingCam}
+          onAdd={() => setCamDialog({})} onStart={startCamera} onStartTogether={startTogether} onStopGroup={stopGroup}
           onStop={(c) => c.recording_video_id !== null && setStopping({ id: c.recording_video_id, name: c.name, attempting: c.recording_status === "connecting" })}
           onPreview={setCamPreview} onEdit={(c) => setCamDialog({ camera: c })} onDelete={setCamDel} />
       )}
@@ -136,6 +166,7 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
       <DropOverlay onFiles={addFiles} />
       {dialog === "upload" && <UploadDialog onFiles={addFiles} onClose={() => setDialog(null)} />}
       {dialog === "record" && <RecordDialog projectId={projectId} onStarted={() => { reloadLoud(); reloadCameras(); }} onClose={() => setDialog(null)} />}
+      {groupEdit && cameras && <GroupDialog group={groupEdit} cameras={cameras} onSaved={reloadGroups} onClose={() => setGroupEdit(null)} />}
       {camDialog && <CameraDialog projectId={projectId} camera={camDialog.camera} onSaved={() => { reloadCameras(); reload(); }} onClose={() => setCamDialog(null)} />}
       {camPreview && (
         <Modal title={`Preview: ${camPreview.name}`} onClose={() => setCamPreview(null)} wide>

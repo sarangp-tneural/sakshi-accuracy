@@ -76,6 +76,31 @@ class Camera(Base):
 Index("uq_cameras_project_name", Camera.project_id, func.lower(Camera.name), unique=True)
 
 
+class CameraGroup(Base):
+    """A saved set of cameras of a project, so "record these together" is one click."""
+    __tablename__ = "camera_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CameraGroupMember(Base):
+    __tablename__ = "camera_group_members"
+    group_id: Mapped[int] = mapped_column(ForeignKey("camera_groups.id", ondelete="CASCADE"), primary_key=True)
+    camera_id: Mapped[int] = mapped_column(ForeignKey("cameras.id", ondelete="CASCADE"), primary_key=True)
+
+
+class RecordingGroup(Base):
+    """Cameras recorded together with one click: their videos share a group, so they cover the same stretch of time."""
+    __tablename__ = "recording_groups"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    minutes: Mapped[int] = mapped_column(Integer)
+    name: Mapped[str | None] = mapped_column(String(100), nullable=True)  # the saved group it came from (a copy, so it survives a rename)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Video(Base):
     __tablename__ = "videos"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -94,6 +119,7 @@ class Video(Base):
     # set when only the video FILE was deleted (to free disk space); the row, marks and results stay
     video_removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     camera_id: Mapped[int | None] = mapped_column(ForeignKey("cameras.id", ondelete="SET NULL"), nullable=True, index=True)
+    group_id: Mapped[int | None] = mapped_column(ForeignKey("recording_groups.id", ondelete="SET NULL"), nullable=True, index=True)
     # when ffmpeg actually started / finished recording (created_at is when it was requested)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

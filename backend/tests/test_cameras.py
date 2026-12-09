@@ -296,3 +296,90 @@ def test_recording_copies_camera_lines_and_they_then_edit_independently(client, 
     # editing the camera later leaves the video alone
     client.put(f"/api/cameras/{cid}/lines", json={"lines": []}, headers=auth)
     assert client.get(f"/api/videos/{vid}", headers=auth).json()["lines"][0]["name"] == "Moved"
+
+
+def test_record_together_starts_all_with_one_group(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    r = client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "minutes": 5}, headers=auth)
+    assert r.status_code == 201
+    vids = r.json()["videos"]
+    assert len(vids) == 2 and len({v["group_id"] for v in vids}) == 1 and queued == [v["id"] for v in vids]
+    cams = {c["id"]: c for c in client.get(f"/api/projects/{pid}/cameras", headers=auth).json()}
+    assert cams[a]["recording_group_id"] == cams[b]["recording_group_id"] == r.json()["id"]
+
+
+def test_record_together_is_all_or_nothing(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    assert client.post(f"/api/cameras/{a}/record", headers=auth).status_code == 201
+    queued.clear()
+    r = client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b]}, headers=auth)
+    assert r.status_code == 409 and queued == []
+    with SessionLocal() as db:
+        assert len(db.scalars(select(Video).where(Video.camera_id == b)).all()) == 0
+
+
+def test_record_together_needs_two_cameras(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    assert client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a]}, headers=auth).status_code == 422
+    assert client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, a]}, headers=auth).status_code == 422
+
+
+def test_stop_group_stops_every_camera(client, auth, pid, queued, monkeypatch):
+    from app import control, liveness
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    r = client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b]}, headers=auth).json()
+    stopped = []
+    monkeypatch.setattr(control, "request_stop", stopped.append)
+    monkeypatch.setattr(liveness, "live_among", lambda ids, app: set(ids))
+    s = client.post(f"/api/recording-groups/{r['id']}/stop", headers=auth)
+    assert s.status_code == 200 and sorted(stopped) == sorted(v["id"] for v in r["videos"])
+
+
+def test_saved_camera_group_lifecycle(client, auth, pid):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    r = client.post(f"/api/projects/{pid}/camera-groups", json={"name": "Gate", "camera_ids": [a, b]}, headers=auth)
+    assert r.status_code == 201 and r.json()["camera_ids"] == sorted([a, b])
+    assert client.post(f"/api/projects/{pid}/camera-groups", json={"name": "gate", "camera_ids": [a, b]}, headers=auth).status_code == 409
+    assert client.post(f"/api/projects/{pid}/camera-groups", json={"name": "x", "camera_ids": [a]}, headers=auth).status_code == 422
+    assert [g["name"] for g in client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json()] == ["Gate"]
+    client.delete(f"/api/cameras/{b}", headers=auth)  # deleting a camera drops it from the group
+    assert client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json()[0]["camera_ids"] == [a]
+    assert client.delete(f"/api/camera-groups/{r.json()['id']}", headers=auth).status_code == 204
+    assert client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json() == []
+
+
+def test_edit_camera_group_rename_and_add_camera(client, auth, pid):
+    ids = [make(client, auth, pid, n, f"rtsp://10.0.0.{i}/s").json()["id"] for i, n in enumerate("ABC", 1)]
+    g = client.post(f"/api/projects/{pid}/camera-groups", json={"name": "Gate", "camera_ids": ids[:2]}, headers=auth).json()
+    client.post(f"/api/projects/{pid}/camera-groups", json={"name": "Other", "camera_ids": ids[1:]}, headers=auth)
+    r = client.patch(f"/api/camera-groups/{g['id']}", json={"name": "Main gate", "camera_ids": ids}, headers=auth)
+    assert r.status_code == 200 and r.json()["name"] == "Main gate" and r.json()["camera_ids"] == sorted(ids)
+    assert client.patch(f"/api/camera-groups/{g['id']}", json={"name": "other"}, headers=auth).status_code == 409
+    assert client.patch(f"/api/camera-groups/{g['id']}", json={"camera_ids": ids[:1]}, headers=auth).status_code == 422
+
+
+def test_videos_recorded_together_carry_the_group_name(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "name": "Gate"}, headers=auth)
+    client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b]}, headers=auth)  # 409: still busy
+    items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
+    assert {(v["group_name"], v["group_size"]) for v in items} == {("Gate", 2)}
+    with SessionLocal() as db:
+        db.query(Video).update({"status": "ready"})
+        db.commit()
+    client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b]}, headers=auth)
+    items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
+    assert sorted(v["group_name"] for v in items) == ["Gate", "Gate", "Together", "Together"]
+    assert sorted((v["group_name"], v["group_no"], v["group_id"] is not None) for v in items) == [("Gate", 1, True)] * 2 + [("Together", 1, True)] * 2
+    with SessionLocal() as db:
+        db.query(Video).update({"status": "ready"})
+        db.commit()
+    client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "name": "Gate"}, headers=auth)
+    items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
+    gate = [v for v in items if v["group_name"] == "Gate"]
+    assert len(gate) == 4 and sorted(v["group_no"] for v in gate) == [1, 1, 2, 2] and len({v["group_id"] for v in gate}) == 2

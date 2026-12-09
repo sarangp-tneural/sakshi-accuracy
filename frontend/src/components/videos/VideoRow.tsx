@@ -4,7 +4,7 @@ import type { Video } from "../../api";
 import { fmtClock, fmtDateShort, fmtTime, recordingProgress } from "../../lib/format";
 import { RECORDER_HINT, waitingForRecorder } from "../../lib/cameras";
 import { attemptingFor, canRemoveFile, isActive, canConvert, isExportable, isFileRemoved, isOpenable, parseAttempt, processingPhase, secondsBetween, stopLabel } from "../../lib/videoRow";
-import { videoDetails } from "../../lib/videoDetails";
+import { groupTag, groupTint, videoDetails } from "../../lib/videoDetails";
 import { Button, Spinner } from "../ui/bits";
 import RowMenu, { type MenuItem } from "./RowMenu";
 
@@ -79,7 +79,8 @@ function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onImpo
   const detailId = `vd-${v.id}`;
   return (
     <>
-      <tr className={openable ? "clickable" : undefined}
+      <tr className={openable ? "clickable" : undefined} style={groupTint(v)}
+        title={v.group_id != null ? `Recorded together: ${groupTag(v)}${v.group_at ? ` · ${fmtDateShort(v.group_at)}` : ""}. Rows with this colour belong together.` : undefined}
         onClick={(e) => {
           if (!openable) return;
           if ((e.target as HTMLElement).closest("a, button, input, select, textarea, [role=menu]")) return; // those do their own thing
