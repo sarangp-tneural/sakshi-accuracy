@@ -8,12 +8,13 @@ interface Props {
   roi: Roi | null;
   box: BoxPx; // where the picture is, in pixels of the offset parent
   onChange: (roi: Roi) => void; // once per finished drag
+  readOnly?: boolean; // just show it (the other cameras while counting together)
 }
 
 type Drag = { part: RoiPart | "new"; sx: number; sy: number; orig: Roi | null };
 
 /** The focus area: drag on the picture to draw it, drag inside to move it, drag a corner to resize it. Coordinates are 0..1. */
-export default function RoiOverlay({ roi, box, onChange }: Props) {
+export default function RoiOverlay({ roi, box, onChange, readOnly }: Props) {
   const svg = useRef<SVGSVGElement>(null);
   const [draft, setDraft] = useState<Roi | null>(null);
   const drag = useRef<Drag | null>(null);
@@ -45,14 +46,14 @@ export default function RoiOverlay({ roi, box, onChange }: Props) {
 
   const x = shown ? shown.x * box.w : 0, y = shown ? shown.y * box.h : 0, w = shown ? shown.w * box.w : 0, h = shown ? shown.h * box.h : 0;
   return (
-    <svg ref={svg} className="lines-overlay editing" data-ui style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
-      viewBox={`0 0 ${Math.max(1, box.w)} ${Math.max(1, box.h)}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+    <svg ref={svg} className={readOnly ? "lines-overlay" : "lines-overlay editing"} data-ui style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
+      viewBox={`0 0 ${Math.max(1, box.w)} ${Math.max(1, box.h)}`} onPointerDown={readOnly ? undefined : down} onPointerMove={readOnly ? undefined : move} onPointerUp={readOnly ? undefined : up} onPointerCancel={readOnly ? undefined : up}
       aria-label="Focus area">
       {shown && (
         <g>
           <path fillRule="evenodd" fill="rgba(0,0,0,.45)" d={`M0 0H${box.w}V${box.h}H0Z M${x} ${y}h${w}v${h}h${-w}Z`} />
           <rect x={x} y={y} width={w} height={h} fill="none" stroke="#4dd2ff" strokeWidth={2} strokeDasharray="6 4" />
-          {[[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([cx, cy], i) => <circle key={i} cx={cx} cy={cy} r={6} fill="#4dd2ff" stroke="#000" strokeWidth={1.5} />)}
+          {!readOnly && [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(([cx, cy], i) => <circle key={i} cx={cx} cy={cy} r={6} fill="#4dd2ff" stroke="#000" strokeWidth={1.5} />)}
         </g>
       )}
     </svg>

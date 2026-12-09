@@ -215,7 +215,9 @@
 .cmp-head { display: flex; align-items: center; gap: var(--s-1); padding: var(--s-1) var(--s-2); flex-wrap: wrap; }
 .cmp-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14em; }
 .cmp-nudge { display: inline-flex; align-items: center; gap: 2px; }
-.cmp-tile > video { width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #000; display: block; cursor: pointer; }
+.cmp-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; overflow: hidden; }
+.cmp-stage > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; cursor: pointer; }
+.cmp-stage > .lines-overlay { pointer-events: none; }
 .cmp-na { aspect-ratio: 16 / 9; display: grid; place-items: center; text-align: center; background: var(--surface-2); }
 .cmp-focus { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: var(--s-2); align-items: start; }
 .cmp-strip { display: flex; flex-direction: column; gap: var(--s-2); }
@@ -227,5 +229,5 @@
 .mcell { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .mcell > .stage { flex: 1; }
 .mgrid > .cmp-tile { align-self: stretch; }
-.mgrid > .cmp-tile > video, .mgrid > .cmp-tile > .cmp-na { flex: 1; min-height: 0; aspect-ratio: auto; height: auto; }
+.mgrid > .cmp-tile > .cmp-stage, .mgrid > .cmp-tile > .cmp-na { flex: 1; min-height: 0; aspect-ratio: auto; height: auto; }
 .mcell.cmp-tile > .stage { border-radius: 0; }

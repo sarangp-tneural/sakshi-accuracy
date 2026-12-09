@@ -1,9 +1,43 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Video } from "../../api";
 import { streamUrl } from "../../api";
 import { fmtTime } from "../../lib/format";
 import { Button } from "../ui/bits";
 import { Link } from "react-router-dom";
 import VideoUnavailable from "../VideoUnavailable";
+import LinesOverlay from "../lines/LinesOverlay";
+import RoiOverlay from "../lines/RoiOverlay";
+import { containRect } from "../../lib/contentRect";
+import type { VirtualLine } from "../../lib/lines";
+
+const NOOP = () => {};
+
+/** The picture of one tile with its virtual lines drawn over it (look only: lines are edited on the main video). */
+function TileVideo({ video: v, register, onTogglePlay, showRoi }: { video: Video; register: (el: HTMLVideoElement | null) => void; onTogglePlay: () => void; showRoi?: boolean }) {
+  const box = useRef<HTMLDivElement>(null);
+  const el = useRef<HTMLVideoElement | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0, vw: 0, vh: 0 });
+  const measure = useCallback(() => {
+    const b = box.current, e = el.current;
+    if (b && e) setSize((o) => (o.w === b.clientWidth && o.h === b.clientHeight && o.vw === e.videoWidth && o.vh === e.videoHeight ? o : { w: b.clientWidth, h: b.clientHeight, vw: e.videoWidth, vh: e.videoHeight }));
+  }, []);
+  useEffect(() => {
+    const b = box.current; if (!b) return;
+    const ro = new ResizeObserver(measure); ro.observe(b);
+    return () => ro.disconnect();
+  }, [measure]);
+  const setRef = useCallback((node: HTMLVideoElement | null) => { el.current = node; register(node); }, [register]); // stable, so the tile is not detached on each render
+  const lines = (v.lines ?? []) as VirtualLine[];
+  return (
+    <div className="cmp-stage" ref={box}>
+      <video ref={setRef} src={streamUrl(v.id)} preload="auto" playsInline muted onClick={onTogglePlay} onLoadedMetadata={measure} />
+      {size.vw > 0 && showRoi && v.roi && <RoiOverlay roi={v.roi} readOnly onChange={NOOP} box={containRect(size.w, size.h, size.vw, size.vh)} />}
+      {size.vw > 0 && lines.length > 0 && (
+        <LinesOverlay lines={lines} editing={false} selectedId={null} onSelect={NOOP} onChange={NOOP} box={containRect(size.w, size.h, size.vw, size.vh)} />
+      )}
+    </div>
+  );
+}
 
 interface Props {
   video: Video;
@@ -16,6 +50,7 @@ interface Props {
   onAudio?: () => void; // omitted on the counting page: only the active video has sound
   onFocus: () => void;
   focusTitle?: string;
+  showRoi?: boolean; // draw this camera's focus area (while the main video's is being edited)
   noCount?: boolean; // hide the link that opens this video alone
   chip?: string; // small text next to the name, e.g. this camera's marks
   onRemove: () => void;
@@ -24,7 +59,7 @@ interface Props {
 }
 
 /** One video of the side-by-side view. */
-export default function CompareTile({ video: v, playable, register, nudge, audio, big, onNudge, onAudio, onFocus, focusTitle, noCount, chip, onRemove, onTogglePlay, timeOf }: Props) {
+export default function CompareTile({ video: v, playable, register, nudge, audio, big, onNudge, onAudio, onFocus, focusTitle, noCount, showRoi, chip, onRemove, onTogglePlay, timeOf }: Props) {
   const label = v.camera_name ?? v.name;
   return (
     <figure className={`cmp-tile ${big ? "big" : ""}`} aria-label={`Video ${v.name}`}>
@@ -49,7 +84,7 @@ export default function CompareTile({ video: v, playable, register, nudge, audio
         <Button size="sm" variant="ghost" aria-label={`Remove ${label} from this view`} title="Take it out of this view" onClick={onRemove}>×</Button>
       </figcaption>
       {playable
-        ? <video ref={register} src={streamUrl(v.id)} preload="auto" playsInline muted onClick={onTogglePlay} />
+        ? <TileVideo video={v} register={register} onTogglePlay={onTogglePlay} showRoi={showRoi} />
         : <div className="cmp-na"><VideoUnavailable removedAt={v.video_removed_at} compact /><p className="small muted">{v.video_removed_at ? "The file was deleted." : `Not ready yet (${v.status}).`}</p></div>}
     </figure>
   );

@@ -693,7 +693,7 @@ export default function Count() {
           </VideoViewport>
           </div>
           {followers.map((f) => (
-            <CompareTile key={f.id} video={f} playable register={fol.register(f.id)} nudge={nudges[f.id] ?? 0} audio={false} big={false} noCount chip={fcounts[f.id]}
+            <CompareTile key={f.id} video={f} playable register={fol.register(f.id)} nudge={nudges[f.id] ?? 0} audio={false} big={false} noCount showRoi={editRoi && stillMomentsOn} chip={fcounts[f.id]}
               onNudge={(d) => nudgeFollower(f.id, d)} onFocus={() => makeActive(f)} focusTitle="Make this the main video (its marks show on the right)"
               onRemove={() => dropFollower(f.id)} onTogglePlay={togglePlay} timeOf={() => fol.timeOf(f.id)} />
           ))}
