@@ -8,6 +8,7 @@ import { useVideoList } from "../hooks/useVideoList";
 import { lastPage, hasActiveFilters, rangeLabel, type StatusKey } from "../lib/videoFilters";
 import { fmtBytes } from "../lib/format";
 import { deleteWarning, isActive, removeFileWarning, stopDialog, stopMessage } from "../lib/videoRow";
+import { MAX_COUNT_TILES, MAX_TILES, countUrl, watchUrl } from "../lib/compare";
 import GroupDialog from "./cameras/GroupDialog";
 import CameraDialog from "./cameras/CameraDialog";
 import CameraPreview from "./cameras/CameraPreview";
@@ -69,14 +70,36 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
     finally { setStartingCam(null); reloadCameras(); }
   };
 
+  // videos ticked to open side by side
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const pick = (v: Video, on: boolean) => setPicked((s) => { const n = new Set(s); if (on) n.add(v.id); else n.delete(v.id); return n; });
+  const selectGroup = (groupId: number) => {
+    api.recordingGroup(groupId).then((g) => setPicked((s) => {
+      const n = new Set(s);
+      g.videos.filter((x) => (x.status === "ready" || x.status === "partial") && !x.video_removed_at).forEach((x) => { if (n.size < MAX_TILES) n.add(x.id); });
+      return n;
+    })).catch(toast.error);
+  };
+  // two plain choices: count them together (the counting page checks the timelines itself), or only watch them side by side
+  const go = (vs: Video[], how: "count" | "watch") => {
+    const ok = vs.filter((x) => (x.status === "ready" || x.status === "partial") && !x.video_removed_at);
+    if (ok.length < 2) { toast.error(new Error("At least two of these videos must be ready.")); return; }
+    const ids = ok.map((x) => x.id);
+    nav(how === "count" ? countUrl(ids) : watchUrl(ids));
+  };
+  const openGroup = (groupId: number, how: "count" | "watch") => { api.recordingGroup(groupId).then((g) => go(g.videos, how)).catch(toast.error); };
+  const openPicked = (how: "count" | "watch") => {
+    const vs = (data?.items ?? []).filter((x) => picked.has(x.id));
+    if (vs.length === picked.size) go(vs, how); else nav(how === "count" ? countUrl([...picked]) : watchUrl([...picked]));
+  };
   const [groupEdit, setGroupEdit] = useState<CameraGroup | null>(null);
   const [groups, setGroups] = useState<CameraGroup[]>([]);
   const reloadGroups = useCallback(() => { api.cameraGroups(projectId).then(setGroups).catch(() => {}); }, [projectId]);
   useEffect(() => { reloadGroups(); }, [reloadGroups, cameras?.length]); // a deleted camera drops out of its groups
 
-  const saveGroup = async (groupName: string, area: string, cams: Camera[]) => {
+  const saveGroup = async (groupName: string, area: string, sameEvent: boolean, cams: Camera[]) => {
     try {
-      await api.createCameraGroup(projectId, groupName.trim(), cams.map((c) => c.id), area.trim() || undefined);
+      await api.createCameraGroup(projectId, groupName.trim(), cams.map((c) => c.id), area.trim() || undefined, sameEvent);
       toast.success(`Saved group “${groupName.trim()}”`);
       reloadGroups();
       return true;
@@ -87,7 +110,7 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
 
   const startTogether = async (cams: Camera[], minutes: number, group?: CameraGroup) => {
     try {
-      await api.recordCameras(projectId, cams.map((c) => c.id), minutes, group?.name, group?.area);
+      await api.recordCameras(projectId, cams.map((c) => c.id), minutes, group?.name, group?.area, group?.same_event, group?.id);
       toast.success(`Recording ${cams.length} cameras together for ${minutes} min`);
       reload();
     } catch (e) { toast.error(e); }
@@ -148,7 +171,18 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
             </div>
           ) : (
             <VideoTable items={data.items} uploads={uploads.items} now={now} dim={loading}
-              onCancelUpload={uploads.cancel} onOpen={(v) => nav(`/videos/${v.id}`)} onStop={(v) => setStopping({ id: v.id, name: v.name, attempting: v.status === "connecting" })} onExport={(v, mode) => setExp({ v, mode })} onImport={setImp} onDelete={setDel} onRemoveFile={setRmFile} onConvert={setConv} />
+              onCancelUpload={uploads.cancel} onOpen={(v) => nav(`/videos/${v.id}`)} onStop={(v) => setStopping({ id: v.id, name: v.name, attempting: v.status === "connecting" })} onExport={(v, mode) => setExp({ v, mode })} onImport={setImp} onDelete={setDel} onRemoveFile={setRmFile} onConvert={setConv}
+              selected={picked} onSelect={pick} onOpenGroup={openGroup} onSelectGroup={selectGroup} />
+          )}
+
+          {picked.size > 0 && (
+            <div className="selbar" role="region" aria-label="Selected videos">
+              <span>{picked.size} selected</span>
+              <Button variant="primary" disabled={picked.size < 2 || picked.size > MAX_COUNT_TILES} onClick={() => openPicked("count")}
+                title={picked.size > MAX_COUNT_TILES ? `Counting together shows up to ${MAX_COUNT_TILES} cameras` : picked.size < 2 ? "Tick at least two videos" : "They show the same event: one key press marks all of them"}>Count together</Button>
+              <Button disabled={picked.size < 2} onClick={() => openPicked("watch")} title={picked.size < 2 ? "Tick at least two videos" : "Only watch them side by side"}>⧉ Side by side</Button>
+              <Button variant="ghost" onClick={() => setPicked(new Set())}>Clear</Button>
+            </div>
           )}
 
           {(total > data.page_size || filters.page > 1) && (

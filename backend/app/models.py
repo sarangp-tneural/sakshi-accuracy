@@ -84,6 +84,8 @@ class CameraGroup(Base):
     name: Mapped[str] = mapped_column(String(100))
     # the place these cameras watch together (e.g. "Entrance"): different angles of one position
     area: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # the cameras watch the same moment (different angles), so one count covers all and they can be counted together
+    same_event: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -100,6 +102,8 @@ class RecordingGroup(Base):
     project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     minutes: Mapped[int] = mapped_column(Integer)
     area: Mapped[str | None] = mapped_column(String(100), nullable=True)  # the saved group's area, copied
+    same_event: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")  # copied from the saved group
+    source_group_id: Mapped[int | None] = mapped_column(ForeignKey("camera_groups.id", ondelete="SET NULL"), nullable=True, index=True)  # the saved group it was started from
     name: Mapped[str | None] = mapped_column(String(100), nullable=True)  # the saved group it came from (a copy, so it survives a rename)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 

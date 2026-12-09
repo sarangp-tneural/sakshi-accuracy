@@ -5,6 +5,7 @@ import Login from "./pages/Login";
 import Projects from "./pages/Projects";
 import ProjectPage from "./pages/ProjectPage";
 import Count from "./pages/Count";
+import Compare from "./pages/Compare";
 import Dashboard from "./pages/Dashboard";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { ToastProvider } from "./components/ui/Toast";
@@ -36,6 +37,7 @@ export default function App() {
           <Route path="/projects/:pid" element={<Guard><ProjectPage tab="videos" /></Guard>} />
           <Route path="/projects/:pid/report" element={<Guard><ProjectPage tab="report" /></Guard>} />
           <Route path="/projects/:pid/settings" element={<Guard><ProjectPage tab="settings" /></Guard>} />
+          <Route path="/compare" element={<Guard><Compare /></Guard>} />
           <Route path="/videos/:id" element={<Guard><Count /></Guard>} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>

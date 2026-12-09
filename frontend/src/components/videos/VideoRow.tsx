@@ -8,7 +8,7 @@ import { groupTag, groupTint, videoDetails } from "../../lib/videoDetails";
 import { Button, Spinner } from "../ui/bits";
 import RowMenu, { type MenuItem } from "./RowMenu";
 
-export const COLS = 8;
+export const COLS = 9;
 
 function StatusCell({ v, now }: { v: Video; now: number }) {
   if (v.status === "connecting") {
@@ -67,9 +67,12 @@ interface Props {
   onDelete: (v: Video) => void;
   onRemoveFile: (v: Video) => void;
   onConvert: (v: Video) => void;
+  selected: boolean;
+  canSelect: boolean; // playable, and the limit of videos at once is not reached
+  onSelect: (v: Video, on: boolean) => void;
 }
 
-function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onImport, onDelete, onRemoveFile, onConvert }: Props) {
+function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onImport, onDelete, onRemoveFile, onConvert, selected, canSelect, onSelect }: Props) {
   const openable = isOpenable(v);
   const menu: MenuItem[] = [];
   if (isExportable(v)) menu.push({ label: "Export video / markings…", onSelect: () => onExport(v, "files") }, { label: "Export report…", onSelect: () => onExport(v, "report") }, { label: "Import markings…", onSelect: () => onImport(v) });
@@ -87,6 +90,11 @@ function VideoRow({ v, now, expanded, onToggle, onOpen, onStop, onExport, onImpo
           if (window.getSelection()?.toString()) return; // the user was selecting text
           onOpen(v);
         }}>
+        <td className="c-sel">
+          <input type="checkbox" checked={selected} disabled={!selected && !canSelect} onChange={(e) => onSelect(v, e.target.checked)}
+            aria-label={`Select ${v.name} to open side by side`}
+            title={!openable ? "Only videos that are ready can be opened side by side" : !selected && !canSelect ? "At most 6 videos at once" : "Select, then open side by side with others"} />
+        </td>
         <td className="c-name">
           <div className="namecell">
             <button type="button" className="chev" aria-expanded={expanded} aria-controls={detailId} aria-label={`${expanded ? "Hide" : "Show"} details for ${v.name}`} onClick={() => onToggle(v.id)}>{expanded ? "▾" : "▸"}</button>

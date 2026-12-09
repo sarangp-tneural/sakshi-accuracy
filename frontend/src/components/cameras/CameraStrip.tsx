@@ -8,7 +8,7 @@ import CameraCard from "./CameraCard";
 interface Props {
   cameras: Camera[];
   groups: CameraGroup[];
-  onSaveGroup: (name: string, area: string, cameras: Camera[]) => Promise<boolean>;
+  onSaveGroup: (name: string, area: string, sameEvent: boolean, cameras: Camera[]) => Promise<boolean>;
   onEditGroup: (g: CameraGroup) => void;
   onDeleteGroup: (g: CameraGroup) => void;
   now: number;
@@ -30,6 +30,7 @@ export default function CameraStrip({ cameras, groups, onSaveGroup, onEditGroup,
   const [saving, setSaving] = useState(false);
   const [groupName, setGroupName] = useState("");
   const [groupArea, setGroupArea] = useState("");
+  const [groupSame, setGroupSame] = useState(false);
   const chosen = cameras.filter((c) => picked.includes(c.id) && !c.recording_status);
   const defaultMin = chosen.length ? Math.min(...chosen.map((c) => c.default_minutes)) : 30;
   if (cameras.length === 0) {
@@ -58,11 +59,14 @@ export default function CameraStrip({ cameras, groups, onSaveGroup, onEditGroup,
             <span className="rec-dot sm" aria-hidden /> Record {chosen.length} together
           </Button>
           {saving ? (
-            <form className="row" onSubmit={async (e) => { e.preventDefault(); if (await onSaveGroup(groupName, groupArea, chosen)) { setSaving(false); setGroupName(""); setGroupArea(""); setPicked([]); } }}>
+            <form className="row" onSubmit={async (e) => { e.preventDefault(); if (await onSaveGroup(groupName, groupArea, groupSame, chosen)) { setSaving(false); setGroupName(""); setGroupArea(""); setGroupSame(false); setPicked([]); } }}>
               <label className="sr-only" htmlFor="group-name">Group name</label>
               <input id="group-name" autoFocus value={groupName} maxLength={100} placeholder="Group name" onChange={(e) => setGroupName(e.target.value)} />
               <label className="sr-only" htmlFor="group-area">Area</label>
               <input id="group-area" value={groupArea} maxLength={100} placeholder="Area, e.g. Entrance (optional)" onChange={(e) => setGroupArea(e.target.value)} />
+              <label className="row small" style={{ gap: "var(--s-1)" }} title="The cameras watch the same moment from different angles: they can be counted together">
+                <input type="checkbox" checked={groupSame} onChange={(e) => setGroupSame(e.target.checked)} /> Same event
+              </label>
               <Button size="sm" variant="primary" type="submit" disabled={!groupName.trim()}>Save</Button>
               <Button size="sm" type="button" onClick={() => setSaving(false)}>Cancel</Button>
             </form>

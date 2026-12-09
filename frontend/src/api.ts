@@ -50,7 +50,7 @@ export interface Video {
   started_at: string | null; ended_at: string | null; file_size: number | null;
   width: number | null; height: number | null; vcodec: string | null;
   mark_total: number; mark_in: number; mark_out: number; mark_types: Record<string, number>; sakshi_entered: boolean; camera_id: number | null; camera_name: string | null;
-  group_id?: number | null; group_name?: string | null; group_size?: number | null; group_no?: number | null; group_area?: string | null; group_at?: string | null; sync_offset_s?: number | null; // recorded together with other cameras
+  group_id?: number | null; group_name?: string | null; group_size?: number | null; group_no?: number | null; group_area?: string | null; group_same_event?: boolean; group_at?: string | null; sync_offset_s?: number | null; // recorded together with other cameras
   video_removed_at?: string | null; disk_bytes?: number | null; // set once only the video FILE was deleted
   // after recording: when the playable copy was queued, its conversion started and ended; and its size (null on older videos)
   picked_up_at?: string | null; queued_at?: string | null; converting_at?: string | null; converted_at?: string | null;
@@ -87,7 +87,7 @@ export interface Camera {
   roi?: Roi | null;
   last_recorded_at: string | null; recording_video_id: number | null; recording_status: "connecting" | "recording" | null; recording_note: string | null; recording_started_at: string | null; recording_created_at: string | null; recording_minutes: number | null; recording_group_id: number | null;
 }
-export interface CameraGroup { id: number; name: string; area: string | null; camera_ids: number[] }
+export interface CameraGroup { id: number; name: string; area: string | null; same_event: boolean; camera_ids: number[]; last_run: { id: number; at: string; same_event: boolean; video_ids: number[] } | null }
 export interface VideoList {
   items: Video[]; total: number; page: number; page_size: number;
   status_counts: Record<"all" | "ready" | "connecting" | "recording" | "processing" | "partial" | "failed", number>;
@@ -172,11 +172,12 @@ export const api = {
   putVideoLines: (id: number, lines: VirtualLine[]) => req<Video>(`/videos/${id}/lines`, { method: "PUT", body: body({ lines }) }),
   deleteCamera: (id: number) => req<void>(`/cameras/${id}`, { method: "DELETE" }),
   recordCamera: (id: number, minutes?: number) => req<Video>(`/cameras/${id}/record`, { method: "POST", body: body(minutes === undefined ? {} : { minutes }) }),
-  recordCameras: (pid: number, cameraIds: number[], minutes?: number, name?: string, area?: string | null) => req<{ id: number; videos: Video[] }>(`/projects/${pid}/recordings/start`, { method: "POST", body: body({ camera_ids: cameraIds, ...(minutes === undefined ? {} : { minutes }), ...(name ? { name } : {}), ...(area ? { area } : {}) }) }),
+  recordCameras: (pid: number, cameraIds: number[], minutes?: number, name?: string, area?: string | null, sameEvent?: boolean, cameraGroupId?: number) => req<{ id: number; videos: Video[] }>(`/projects/${pid}/recordings/start`, { method: "POST", body: body({ camera_ids: cameraIds, ...(minutes === undefined ? {} : { minutes }), ...(name ? { name } : {}), ...(area ? { area } : {}), ...(sameEvent ? { same_event: true } : {}), ...(cameraGroupId ? { camera_group_id: cameraGroupId } : {}) }) }),
+  recordingGroup: (groupId: number) => req<{ id: number; videos: Video[] }>(`/recording-groups/${groupId}`),
   stopGroup: (groupId: number) => req<{ id: number; videos: Video[] }>(`/recording-groups/${groupId}/stop`, { method: "POST" }),
   cameraGroups: (pid: number) => req<CameraGroup[]>(`/projects/${pid}/camera-groups`),
-  createCameraGroup: (pid: number, name: string, cameraIds: number[], area?: string) => req<CameraGroup>(`/projects/${pid}/camera-groups`, { method: "POST", body: body({ name, camera_ids: cameraIds, ...(area ? { area } : {}) }) }),
-  updateCameraGroup: (id: number, patch: { name?: string; area?: string; camera_ids?: number[] }) => req<CameraGroup>(`/camera-groups/${id}`, { method: "PATCH", body: body(patch) }),
+  createCameraGroup: (pid: number, name: string, cameraIds: number[], area?: string, sameEvent?: boolean) => req<CameraGroup>(`/projects/${pid}/camera-groups`, { method: "POST", body: body({ name, camera_ids: cameraIds, ...(area ? { area } : {}), ...(sameEvent ? { same_event: true } : {}) }) }),
+  updateCameraGroup: (id: number, patch: { name?: string; area?: string; same_event?: boolean; camera_ids?: number[] }) => req<CameraGroup>(`/camera-groups/${id}`, { method: "PATCH", body: body(patch) }),
   deleteCameraGroup: (id: number) => req<void>(`/camera-groups/${id}`, { method: "DELETE" }),
   convertVideo: (id: number) => req<Video>(`/videos/${id}/convert`, { method: "POST" }),
   stopRecording: (id: number) => req<Video>(`/videos/${id}/stop`, { method: "POST" }),

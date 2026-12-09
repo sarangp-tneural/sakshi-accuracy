@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, streamUrl, type Mark, type MarkingType, type PersonCrop, type PersonState, type Roi, type Video, type VideoPeople } from "../api";
 import { useSettings } from "../SettingsContext";
 import { SPEEDS } from "../keys/registry";
@@ -10,6 +10,10 @@ import { markTime } from "../lib/reaction";
 import type { VirtualLine } from "../lib/lines";
 import { fmtTime } from "../lib/format";
 import { nearestIndex } from "../lib/nearest";
+import { alignVideos, canCountTogether, columnsFor, mapTime, nudgeKey, countUrl, watchUrl, type Nudges } from "../lib/compare";
+import { isOpenable } from "../lib/videoRow";
+import { useFollowers } from "../hooks/useFollowers";
+import CompareTile from "../components/compare/CompareTile";
 import { nextInSession, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress } from "../lib/person";
 import { nextKept, prevKept, stillSpans, type Keyframes, type StillsState } from "../lib/stills";
 import { shouldRefocus, useShortcutsPaused } from "../lib/useShortcutState";
@@ -55,6 +59,8 @@ function beep() {
 
 export default function Count() {
   const id = Number(useParams().id);
+  const [query] = useSearchParams();
+  const startAt = Number(query.get("t")); // from the side-by-side view: open at this moment
   const { settings, update } = useSettings();
   const toast = useToast();
   const [video, setVideo] = useState<Video | null>(null);
@@ -124,6 +130,7 @@ export default function Count() {
     linesTimer.current = window.setTimeout(() => void flushLines(), 500); // typing a name sends once, not per key
   }, [flushLines]);
   useEffect(() => () => { void flushLines(); }, [flushLines]); // leaving the page saves what is pending
+  const jumped = useRef(false);
   const vref = useRef<HTMLVideoElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [muted, setMuted] = useState(() => { try { return localStorage.getItem("sv_video_muted") === "1"; } catch { return false; } });
@@ -165,6 +172,78 @@ export default function Count() {
 
   const counts = useMemo(() => countMarks(marks, types), [marks, types]);
 
+  // ---- counting together: other cameras of the same event follow this video and get the same marks ----
+  const nav = useNavigate();
+  const withKey = query.get("with") ?? "";
+  const withIds = useMemo(() => [...new Set(withKey.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0 && n !== id))].slice(0, 2), [withKey, id]);
+  const [followers, setFollowers] = useState<Video[]>([]);
+  const [nudges, setNudges] = useState<Nudges>({});
+  const [fcounts, setFcounts] = useState<Record<number, string>>({});
+  const [fbump, setFbump] = useState(0);
+  const mirrored = useRef<number[][]>([]); // for each mark made in this session: which other videos got it (so Undo takes back the same ones)
+  useEffect(() => { jumped.current = false; mirrored.current = []; }, [id, withKey]);
+  useEffect(() => {
+    if (!withIds.length) { setFollowers([]); return; }
+    let alive = true;
+    Promise.all(withIds.map((i) => api.video(i)))
+      .then((vs) => { if (alive) { setFollowers(vs); try { setNudges(JSON.parse(localStorage.getItem(nudgeKey([id, ...withIds])) ?? "{}") as Nudges); } catch { setNudges({}); } } })
+      .catch((e) => { if (alive) { toast.error(e); nav(`/videos/${id}`, { replace: true }); } });
+    return () => { alive = false; };
+  }, [withIds.join(","), id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const together = followers.length > 0 && !!video && video.id === id;
+  const alignment = useMemo(() => (together && video ? alignVideos([video, ...followers], nudges) : null), [together, video, followers, nudges]);
+  // only when the timelines really line up; otherwise the viewer that only watches
+  useEffect(() => {
+    if (!together || !video) return;
+    const all = [video, ...followers];
+    const bad = all.some((v) => !isOpenable(v) || v.video_removed_at) ? "Some of these videos are not ready." : canCountTogether(all, nudges).why;
+    if (bad) { toast.info(`${bad} Opening them side by side instead.`); nav(`/compare?ids=${all.map((v) => v.id).join(",")}`, { replace: true }); }
+  }, [together]); // eslint-disable-line react-hooks/exhaustive-deps
+  const durations = useMemo(() => Object.fromEntries([video, ...followers].filter((v): v is Video => !!v && !!v.duration_s).map((v) => [v.id, v.duration_s as number])), [video, followers]);
+  const fol = useFollowers(vref, id, followers.map((f) => f.id), alignment?.offsets ?? {}, durations);
+  const MR = useRef({ followers, offsets: alignment?.offsets ?? {}, id }); MR.current = { followers, offsets: alignment?.offsets ?? {}, id };
+  useEffect(() => { // how many marks each other camera has
+    if (!followers.length) return;
+    let alive = true;
+    Promise.all(followers.map((f) => api.marks(f.id).then((ms) => [f.id, `IN ${ms.filter((m) => m.direction === "in").length} · OUT ${ms.filter((m) => m.direction === "out").length}`] as const)))
+      .then((r) => { if (alive) setFcounts(Object.fromEntries(r)); }).catch(() => {});
+    return () => { alive = false; };
+  }, [followers, fbump]);
+  /** The same mark on the other cameras, at the matching moment of each. */
+  const mirrorMark = useCallback(async (tActive: number, typeId: number) => {
+    const { followers: fs, offsets: off, id: aid } = MR.current;
+    if (!fs.length) return;
+    const done: number[] = [];
+    await Promise.all(fs.map(async (f) => {
+      const tf = mapTime(tActive, off, aid, f.id);
+      if (tf < 0 || tf > (f.duration_s ?? Infinity)) { toast.info(`No footage on ${f.camera_name ?? f.name} at this moment`); return; }
+      try { await api.addMark(f.id, { time_s: tf, marking_type_id: typeId }); done.push(f.id); } catch (e) { toast.error(e); }
+    }));
+    mirrored.current.push(done);
+    setFbump((b) => b + 1);
+  }, [toast]);
+  const unmirror = useCallback(async () => {
+    const done = mirrored.current.pop();
+    if (!done?.length) return;
+    await Promise.all(done.map((fid) => api.undo(fid).catch(() => undefined)));
+    setFbump((b) => b + 1);
+  }, []);
+  const nudgeFollower = (fid: number, d: number) => setNudges((n) => {
+    const next = { ...n, [fid]: Math.round(((n[fid] ?? 0) + d) * 10) / 10 };
+    try { localStorage.setItem(nudgeKey([id, ...withIds]), JSON.stringify(next)); } catch { /* ignore */ }
+    return next;
+  });
+  const makeActive = (f: Video) => nav(`/videos/${f.id}?with=${[id, ...withIds.filter((x) => x !== f.id)].join(",")}&t=${fol.timeOf(f.id).toFixed(1)}`);
+  const dropFollower = (fid: number) => { const rest = withIds.filter((x) => x !== fid); nav(rest.length ? `/videos/${id}?with=${rest.join(",")}` : `/videos/${id}`); };
+  const openGroupTogether = (how: "count" | "watch") => {
+    if (video?.group_id == null) return;
+    api.recordingGroup(video.group_id).then((g) => {
+      const ok = g.videos.filter((x) => isOpenable(x) && !x.video_removed_at).map((x) => x.id);
+      const ids = [id, ...ok.filter((x) => x !== id)];
+      nav(how === "count" ? countUrl(ids) : watchUrl(ids));
+    }).catch(toast.error);
+  };
+
   // nearest mark to the playhead (4x per second, only re-renders when the answer changes)
   const byTime = useMemo(() => [...marks].sort((a, b) => a.time_s - b.time_s), [marks]);
   const times = useMemo(() => byTime.map((m) => m.time_s), [byTime]);
@@ -201,13 +280,14 @@ export default function Count() {
         const saved = await api.addMark(id, { time_s: t, marking_type_id: typeId });
         setMarks((m) => m.map((x) => (x.id === tmp.id ? saved : x)));
         setVersion((x) => x + 1);
+        await mirrorMark(t, typeId);
         if (identifyRef.current) { lastMarkAt.current = Date.now(); setPeopleKey((k) => k + 1); } // the computer starts looking: watch for the answer
       } catch (e) {
         setMarks((m) => m.filter((x) => x.id !== tmp.id));
         throw e;
       }
     });
-  }, [id, enqueue]);
+  }, [id, enqueue, mirrorMark]);
 
   const undo = useCallback(() => {
     // most recently created = highest saved id; pending (negative) marks are newer than any saved one
@@ -220,8 +300,8 @@ export default function Count() {
       return cur.filter((m) => m !== victim);
     });
     lastRepeat.current = null;
-    enqueue(async () => { try { await api.undo(id); setVersion((x) => x + 1); } catch (e) { if ((e as { status?: number }).status !== 404) throw e; } });
-  }, [id, enqueue]);
+    enqueue(async () => { try { await api.undo(id); setVersion((x) => x + 1); await unmirror(); } catch (e) { if ((e as { status?: number }).status !== 404) throw e; } });
+  }, [id, enqueue, unmirror]);
 
   const jumpBack = useCallback(() => {
     const v = vref.current; if (!v) return;
@@ -527,6 +607,12 @@ export default function Count() {
               <span className="vmeta">
                 {duration > 0 && <span className="num">{fmtTime(duration)}</span>}
                 <span>{video.source === "rtsp" ? "RTSP recording" : "upload"}</span>
+                {video.group_id != null && followers.length === 0 && <>
+                  <Button size="sm" variant="primary" onClick={() => openGroupTogether("count")} title="Count this video and the cameras it was recorded together with, at once">Count together</Button>
+                  <Button size="sm" onClick={() => openGroupTogether("watch")} title="Only watch them side by side">⧉ Side by side</Button>
+                </>}
+                {followers.length > 0 && <span className="badge unknown" title="One key press marks every camera shown. Edits, deletes and points only change the main video.">Counting together · {followers.length + 1} cameras</span>}
+                {followers.length > 0 && <Link className="btn sm" to={`/compare?ids=${[id, ...withIds].join(",")}`} title="Only watch them side by side">Watch only</Link>}
                 {noVideo && <span className="vremoved" title="The video file was deleted to free space">Video removed</span>}
                 {video.status === "partial" && <span className="badge partial" title={video.status_reason ?? ""}>partial recording</span>}
               </span>
@@ -579,6 +665,17 @@ export default function Count() {
               <div className="count-notice" role="status">Counting needs the video. You can still review and edit marks, enter the Sakshi result and export.</div>
             </>
           ) : (<>
+          <div className={followers.length ? "mgrid" : "mgrid single"} style={followers.length ? { gridTemplateColumns: `repeat(${columnsFor(followers.length + 1)}, minmax(0, 1fr))` } : undefined}>
+          <div className={followers.length ? "mcell cmp-tile" : "mcell"}>
+          {followers.length > 0 && (
+            <div className="cmp-head">
+              <strong className="cmp-name" title={video.name}>{video.camera_name ?? video.name}</strong>
+              <span className="badge unknown num" title="Marks on this camera">IN {marks.filter((m) => m.direction === "in").length} · OUT {marks.filter((m) => m.direction === "out").length}</span>
+              {duration > 0 && <span className="small muted num">{fmtTime(duration)}</span>}
+              <span className="spacer" />
+              <span className="small muted">main video</span>
+            </div>
+          )}
           <VideoViewport ref={viewport} videoRef={vref} stageRef={stage} src={streamUrl(id)} fps={video.fps}
             points={pointMarks} selectedId={selectedId} showPoints={showPoints} muted={muted} pickMode={pickFor !== null}
             roi={roi} editRoi={editRoi && stillMomentsOn && pickFor === null} onRoiChange={changeRoi}
@@ -590,10 +687,17 @@ export default function Count() {
             reviewProgress={session ? `Mark ${reviewProgress.index} of ${reviewProgress.total}` : undefined}
             reviewHint={session ? "Keys: 1-3 choose · 0 none of these · S skip · Esc stop" : "Keys: 1-3 choose · 0 none of these · Esc cancel"}
             onSkipPerson={session ? skipPerson : undefined}
-            onLoadedMetadata={(v) => { if (v.duration) setDuration(v.duration); }}
+            onLoadedMetadata={(v) => { if (v.duration) setDuration(v.duration); if (startAt > 0 && !jumped.current) { jumped.current = true; v.currentTime = Math.min(startAt, v.duration || startAt); } }}
             onPlay={() => setPlaying(true)} onPause={() => { stopAt.current = null; setPlaying(false); }}>
             <Popup ref={popup} />
           </VideoViewport>
+          </div>
+          {followers.map((f) => (
+            <CompareTile key={f.id} video={f} playable register={fol.register(f.id)} nudge={nudges[f.id] ?? 0} audio={false} big={false} noCount chip={fcounts[f.id]}
+              onNudge={(d) => nudgeFollower(f.id, d)} onFocus={() => makeActive(f)} focusTitle="Make this the main video (its marks show on the right)"
+              onRemove={() => dropFollower(f.id)} onTogglePlay={togglePlay} timeOf={() => fol.timeOf(f.id)} />
+          ))}
+          </div>
           <ControllerBar videoRef={vref} duration={duration} playing={playing} rate={rate} muted={muted} onToggleMute={toggleMute} marks={timelineMarks}
             selectedId={selectedId} onSelect={setSelectedId}
             stills={stills} skipStills={skipOn && !!stills}

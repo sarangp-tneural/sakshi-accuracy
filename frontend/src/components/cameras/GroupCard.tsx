@@ -1,7 +1,9 @@
 import { useId, useState } from "react";
+import { Link } from "react-router-dom";
 import type { Camera, CameraGroup } from "../../api";
 import { lengthOptions, recordingText, startLabel } from "../../lib/cameras";
 import { fmtDateShort } from "../../lib/format";
+import { countUrl, MAX_COUNT_TILES, watchUrl } from "../../lib/compare";
 import { Button, Spinner } from "../ui/bits";
 import RowMenu from "../videos/RowMenu";
 
@@ -34,10 +36,18 @@ export default function GroupCard({ group: g, cameras, now, starting, onStart, o
       <div className="camhead">
         <h3 title={g.name}>{g.name}</h3>
         {g.area && <span className="badge unknown" title="Area these cameras watch">{g.area}</span>}
+        {g.same_event && <span className="badge unknown" title="Different angles of the same moment: can be counted together">same event</span>}
         <RowMenu label={`More actions for group ${g.name}`} items={[{ label: "Edit group…", onSelect: onEdit }, { label: "Delete group…", danger: true, onSelect: onDelete }]} />
       </div>
       <code className="cammask" title={cameras.map((c) => c.name).join(", ")}>{cameras.map((c) => c.name).join(" + ") || "No cameras left"}</code>
       <p className="small muted camlast">{last ? `Last recorded ${fmtDateShort(last)}` : "Never recorded"}</p>
+      {g.last_run && g.last_run.video_ids.length >= 2 && !first && (
+        <p className="small camlast">
+          Last run {fmtDateShort(g.last_run.at)} ·{" "}
+          {g.last_run.video_ids.length <= MAX_COUNT_TILES && <><Link to={countUrl(g.last_run.video_ids)} title="Count all of them at once">Count together</Link>{" · "}</>}
+          <Link to={watchUrl(g.last_run.video_ids)} title="Only watch them side by side">⧉ Side by side</Link>
+        </p>
+      )}
       {first ? (
         <div className="camlive" role="status">
           {live.some((c) => c.recording_status === "recording")

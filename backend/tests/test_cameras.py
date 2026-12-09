@@ -395,3 +395,40 @@ def test_group_area_is_saved_and_travels_to_the_videos(client, auth, pid, queued
     items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
     assert {v["group_area"] for v in items} == {"Exit"}
     assert client.patch(f"/api/camera-groups/{g['id']}", json={"area": ""}, headers=auth).json()["area"] is None
+
+
+def test_get_recording_group_lists_its_videos(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    r = client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "name": "Gate"}, headers=auth).json()
+    g = client.get(f"/api/recording-groups/{r['id']}", headers=auth)
+    assert g.status_code == 200 and [v["id"] for v in g.json()["videos"]] == [v["id"] for v in r["videos"]]
+    assert {v["group_name"] for v in g.json()["videos"]} == {"Gate"}
+    assert client.get("/api/recording-groups/99999", headers=auth).status_code == 404
+
+
+def test_same_event_flag_travels_from_the_group_to_the_videos(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    g = client.post(f"/api/projects/{pid}/camera-groups", json={"name": "Gate", "camera_ids": [a, b], "same_event": True}, headers=auth).json()
+    assert g["same_event"] is True
+    assert client.patch(f"/api/camera-groups/{g['id']}", json={"name": "Gate"}, headers=auth).json()["same_event"] is True  # untouched
+    client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "name": "Gate", "same_event": True}, headers=auth)
+    items = client.get(f"/api/projects/{pid}/videos", headers=auth).json()["items"]
+    assert {v["group_same_event"] for v in items} == {True}
+    assert client.patch(f"/api/camera-groups/{g['id']}", json={"same_event": False}, headers=auth).json()["same_event"] is False
+
+
+def test_saved_group_reports_its_last_run(client, auth, pid, queued):
+    a = make(client, auth, pid, "A").json()["id"]
+    b = make(client, auth, pid, "B", URL2).json()["id"]
+    g = client.post(f"/api/projects/{pid}/camera-groups", json={"name": "Gate", "camera_ids": [a, b], "same_event": True}, headers=auth).json()
+    assert client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json()[0]["last_run"] is None
+    r = client.post(f"/api/projects/{pid}/recordings/start", json={"camera_ids": [a, b], "name": "Gate", "same_event": True, "camera_group_id": g["id"]}, headers=auth).json()
+    run = client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json()[0]["last_run"]
+    assert run["id"] == r["id"] and run["video_ids"] == [] and run["same_event"] is True  # still recording: nothing to open yet
+    with SessionLocal() as db:
+        db.query(Video).update({"status": "ready"})
+        db.commit()
+    run = client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json()[0]["last_run"]
+    assert run["video_ids"] == sorted(v["id"] for v in r["videos"])

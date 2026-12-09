@@ -14,7 +14,7 @@ from ..config import settings
 from ..deps import current_user, get_camera, get_project
 from ..models import Camera, CameraGroup, CameraGroupMember, RecordingGroup, User, Video
 from ..recording import start_recording
-from ..schemas import CameraGroupIn, CameraGroupPatch, CameraGroupOut, CameraIn, CameraOut, CameraPatch, LinesIn, RecordCameraIn, RecordCamerasIn, RecordingGroupOut, RoiIn, VideoOut
+from ..schemas import LastRunOut, CameraGroupIn, CameraGroupPatch, CameraGroupOut, CameraIn, CameraOut, CameraPatch, LinesIn, RecordCameraIn, RecordCamerasIn, RecordingGroupOut, RoiIn, VideoOut
 
 router = APIRouter(tags=["cameras"])
 
@@ -198,7 +198,8 @@ def record_cameras_together(project_id: int, body: RecordCamerasIn, db: Session 
         if err := rtsp.validate_minutes(minutes):
             raise HTTPException(422, err)
         storage.ensure_disk_space(len(cams) * minutes * settings.rtsp_bytes_per_minute)
-        group = RecordingGroup(project_id=project_id, minutes=minutes, name=(body.name or "").strip() or None, area=(body.area or "").strip() or None)
+        group = RecordingGroup(project_id=project_id, minutes=minutes, name=(body.name or "").strip() or None, area=(body.area or "").strip() or None, same_event=body.same_event,
+                               source_group_id=db.scalar(select(CameraGroup.id).where(CameraGroup.id == body.camera_group_id, CameraGroup.project_id == project_id)) if body.camera_group_id else None)
         db.add(group)
         db.flush()
         label = db.scalar(select(func.to_char(func.now(), "YYYY-MM-DD HH24:MI")))
@@ -214,6 +215,18 @@ def record_cameras_together(project_id: int, body: RecordCamerasIn, db: Session 
     for v in videos:
         db.refresh(v)
     return RecordingGroupOut(id=group.id, videos=[VideoOut.model_validate(v) for v in videos])
+
+
+@router.get("/recording-groups/{group_id}", response_model=RecordingGroupOut)
+def get_recording_group(group_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The videos recorded together in one go, so they can be opened side by side."""
+    from .videos import with_summary  # videos.py imports the recorder; keep the import out of module load
+    g = db.get(RecordingGroup, group_id)
+    if not g:
+        raise HTTPException(404, "Recording not found")
+    get_project(db, user, g.project_id)
+    vids = db.scalars(select(Video).where(Video.group_id == group_id).order_by(Video.id)).all()
+    return RecordingGroupOut(id=g.id, videos=with_summary(db, list(vids)))
 
 
 @router.post("/recording-groups/{group_id}/stop", response_model=RecordingGroupOut)
@@ -244,7 +257,14 @@ def _group_out(db: Session, groups: list[CameraGroup]) -> list[CameraGroupOut]:
     for gid, cid in db.execute(select(CameraGroupMember.group_id, CameraGroupMember.camera_id)
                                .where(CameraGroupMember.group_id.in_(list(members))).order_by(CameraGroupMember.camera_id)):
         members[gid].append(cid)
-    return [CameraGroupOut(id=g.id, name=g.name, area=g.area, camera_ids=members[g.id]) for g in groups]
+    # the newest together-recording of each saved group, with the videos that can be opened
+    runs: dict[int, LastRunOut] = {}
+    for r in db.scalars(select(RecordingGroup).where(RecordingGroup.source_group_id.in_(list(members))).order_by(RecordingGroup.id.desc())):
+        if r.source_group_id in runs:
+            continue
+        ids = db.scalars(select(Video.id).where(Video.group_id == r.id, Video.status.in_(("ready", "partial")), Video.video_removed_at.is_(None)).order_by(Video.id)).all()
+        runs[r.source_group_id] = LastRunOut(id=r.id, at=r.created_at, same_event=r.same_event, video_ids=list(ids))
+    return [CameraGroupOut(id=g.id, name=g.name, area=g.area, same_event=g.same_event, camera_ids=members[g.id], last_run=runs.get(g.id)) for g in groups]
 
 
 @router.get("/projects/{project_id}/camera-groups", response_model=list[CameraGroupOut])
@@ -266,7 +286,7 @@ def create_camera_group(project_id: int, body: CameraGroupIn, db: Session = Depe
         raise HTTPException(404, "Camera not found")
     if db.scalar(select(CameraGroup.id).where(CameraGroup.project_id == project_id, func.lower(CameraGroup.name) == name.lower())):
         raise HTTPException(409, "A group with this name already exists")
-    g = CameraGroup(project_id=project_id, name=name, area=(body.area or "").strip() or None)
+    g = CameraGroup(project_id=project_id, name=name, area=(body.area or "").strip() or None, same_event=body.same_event)
     db.add(g)
     db.flush()
     db.add_all(CameraGroupMember(group_id=g.id, camera_id=i) for i in ids)
@@ -290,6 +310,8 @@ def update_camera_group(group_id: int, body: CameraGroupPatch, db: Session = Dep
         g.name = name
     if body.area is not None:
         g.area = body.area.strip() or None
+    if body.same_event is not None:
+        g.same_event = body.same_event
     if body.camera_ids is not None:
         ids = set(body.camera_ids)
         if len(ids) < 2:

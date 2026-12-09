@@ -64,10 +64,10 @@ def with_summary(db: Session, videos: list[Video]) -> list[VideoOut]:
             # the number counts this group's recordings in the project in order (same saved group, or all unnamed ones)
             same = RecordingGroup.name == g.name if g.name else RecordingGroup.name.is_(None)
             no = db.scalar(select(func.count()).select_from(RecordingGroup).where(RecordingGroup.project_id == g.project_id, same, RecordingGroup.id <= g.id))
-            info[g.id] = (g.name, n, no, g.created_at, g.area)
+            info[g.id] = (g.name, n, no, g.created_at, g.area, g.same_event)
         for o in outs:
-            name, n, no, at, area = info.get(o.group_id, (None, None, None, None, None))
-            o.group_area = area
+            name, n, no, at, area, same = info.get(o.group_id, (None, None, None, None, None, False))
+            o.group_area, o.group_same_event = area, same
             o.group_name, o.group_size, o.group_no, o.group_at = name or "Together", n, no, at
             t0, mine = _utc(common.get(o.group_id)), _utc(o.started_at)
             if t0 and mine:
