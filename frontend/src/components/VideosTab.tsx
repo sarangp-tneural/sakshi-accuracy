@@ -24,7 +24,6 @@ import RecordedAtDialog from "./videos/RecordedAtDialog";
 import { checkFile } from "../lib/uploadCheck";
 import DropOverlay from "./videos/DropOverlay";
 import StatusChips from "./videos/StatusChips";
-import SessionRows from "./videos/SessionRows";
 import VideosToolbar from "./videos/VideosToolbar";
 import VideoTable from "./videos/VideoTable";
 
@@ -146,8 +145,6 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
           onStop={(c) => c.recording_video_id !== null && setStopping({ id: c.recording_video_id, name: c.name, attempting: c.recording_status === "connecting" })}
           onPreview={setCamPreview} onEdit={(c) => setCamDialog({ camera: c })} onDelete={setCamDel} />
       )}
-
-      <SessionRows projectId={projectId} refreshKey={data} />
 
       {error && <LoadError message={error} onRetry={reloadLoud} />}
       {!data && !error && <div><Spinner /> Loading videos…</div>}
