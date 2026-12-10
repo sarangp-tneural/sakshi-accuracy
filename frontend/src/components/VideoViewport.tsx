@@ -37,6 +37,7 @@ interface Props {
   people: PersonBoxData[]; // saved people followed by a box while the playhead is near their mark (empty = off)
   review: { markId: number; candidates: PersonCandidate[] } | null; // numbered boxes to click, while choosing the person for a mark
   reviewNote: string;
+  reviewMark?: { label: string; color: string; icon: string; time: string } | null; // the mark being decided
   reviewBusy: boolean;
   onChoosePerson: (rank: number) => void;
   onNonePerson: () => void;
@@ -58,7 +59,7 @@ const DRAG_PX = 4;
 
 /** The stage: video (zoom 1x-8x with Ctrl+wheel, drag to pan), crisp overlay for points, click-to-pick, frame stepping. */
 const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
-  { videoRef, stageRef, src, fps, points, selectedId, showPoints, muted, pickMode, roi, editRoi, onRoiChange, lines, editLines, selectedLineId, onSelectLine, onLinesChange, onPick, people, review, reviewNote, reviewBusy, onChoosePerson, onNonePerson, onClickPerson, clickingPerson, onCancelReview, reviewProgress, reviewHint, onSkipPerson, onToggle, onLoadedMetadata, onPlay, onPause, children }, handle) {
+  { videoRef, stageRef, src, fps, points, selectedId, showPoints, muted, pickMode, roi, editRoi, onRoiChange, lines, editLines, selectedLineId, onSelectLine, onLinesChange, onPick, people, review, reviewNote, reviewMark, reviewBusy, onChoosePerson, onNonePerson, onClickPerson, clickingPerson, onCancelReview, reviewProgress, reviewHint, onSkipPerson, onToggle, onLoadedMetadata, onPlay, onPause, children }, handle) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [tr, setTr] = useState<Transform>(IDENTITY);
   const trRef = useRef(tr); trRef.current = tr;
@@ -250,7 +251,7 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
       )}
       {layout.vw > 0 && (people.length > 0 || review) && (
         <PersonOverlay box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} videoRef={videoRef} people={people}
-          review={review} note={reviewNote} busy={reviewBusy} onChoose={onChoosePerson} onNone={onNonePerson} onClickPerson={onClickPerson} clicking={clickingPerson} onCancel={onCancelReview}
+          review={review} note={reviewNote} mark={reviewMark} busy={reviewBusy} onChoose={onChoosePerson} onNone={onNonePerson} onClickPerson={onClickPerson} clicking={clickingPerson} onCancel={onCancelReview}
           progress={reviewProgress} hint={reviewHint} onSkip={onSkipPerson} />
       )}
       {layout.vw > 0 && editRoi && <RoiOverlay roi={roi} onChange={onRoiChange} box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} />}

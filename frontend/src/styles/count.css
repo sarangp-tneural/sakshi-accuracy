@@ -21,6 +21,10 @@
 .stage video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
 .stage.zoomed { cursor: grab; } .stage.zoomed:active { cursor: grabbing; } .stage.picking { cursor: crosshair; }
 .overlay { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; }
+.review-mark { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 6; pointer-events: none; display: flex; align-items: baseline; gap: 8px; max-width: 92%;
+  padding: 6px 18px; border-radius: 99px; border: 2px solid currentColor; background: rgba(0, 0, 0, .78); font-size: var(--fs-lg); white-space: nowrap; }
+.review-mark b { font-weight: 800; letter-spacing: .01em; }
+.review-mark .review-time { color: #fff; font-size: var(--fs-sm); opacity: .85; }
 .pickbanner { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; padding: 6px 14px; border-radius: 99px; pointer-events: none;
   background: var(--primary); color: var(--primary-text); font-weight: 700; font-size: var(--fs-sm); white-space: nowrap; }
 .zoombadge { position: absolute; right: 10px; top: 10px; z-index: 6; display: flex; gap: 8px; align-items: center; padding: 3px 4px 3px 10px; border-radius: 99px;

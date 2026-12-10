@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { api, streamUrl, type Mark, type MarkingType, type PersonCrop, type PersonState, type Roi, type Video, type VideoPeople } from "../api";
 import { useSettings } from "../SettingsContext";
 import { SPEEDS } from "../keys/registry";
-import { countMarks, markingIdOf, markLabel, typesById, withMarkingKeys } from "../lib/markings";
+import { countMarks, directionIcon, markingIdOf, markLabel, typeColor, typesById, withMarkingKeys } from "../lib/markings";
 import { capture } from "../keys/capture";
 import { decideKey, isTypingTarget, nextRepeat } from "../lib/keyEvents";
 import { markTime } from "../lib/reaction";
@@ -480,6 +480,12 @@ export default function Count() {
     poll();
     return () => { alive = false; window.clearTimeout(timer); };
   }, [id, peopleKey, identifyOn]);
+  const reviewMark = useMemo(() => { // the mark being decided, named on the video so it is clear which person to look for
+    const m = whoFor === null ? undefined : marks.find((x) => x.id === whoFor);
+    if (!m) return null;
+    const t = m.marking_type_id === null ? undefined : types.find((x) => x.id === m.marking_type_id);
+    return { label: t?.label ?? "Mark", color: typeColor(t), icon: directionIcon(t?.direction ?? null), time: fmtTime(m.time_s) };
+  }, [whoFor, marks, types]);
   const startWho = useCallback((m: LocalMark) => {
     if (m.id < 0) return;
     const v = vref.current;
@@ -699,6 +705,7 @@ export default function Count() {
             lines={lines} editLines={editLines && pickFor === null} selectedLineId={selectedLineId} onSelectLine={setSelectedLineId} onLinesChange={changeLines}
             onPick={whoClick ? clickPerson : placePoint} onToggle={togglePlay}
             people={personBoxes} review={whoFor === null ? null : { markId: whoFor, candidates: whoState?.candidates ?? [] }}
+            reviewMark={reviewMark}
             reviewNote={whoClick ? "Click where the person is on the video." : whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…"}
             reviewBusy={whoBusy} onChoosePerson={choosePersonRank} onNonePerson={nonePerson} onClickPerson={() => setWhoClick((c) => !c)} clickingPerson={whoClick} onCancelReview={endReview}
             reviewProgress={session ? `Mark ${reviewProgress.index} of ${reviewProgress.total}` : undefined}
