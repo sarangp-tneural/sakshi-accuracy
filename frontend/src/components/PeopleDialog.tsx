@@ -32,7 +32,11 @@ export default function PeopleDialog({ projectId, videoId, refresh, identify, on
   }, [projectId, toast]);
   useEffect(() => { void reload(); }, [reload, refresh]); // again whenever the page learns something new (a batch finishing, a choice)
 
-  const mine = (crops ?? []).filter((c) => c.video_id === videoId).length;
+  const [showAll, setShowAll] = useState(false); // also the pictures of other videos and of videos that were deleted
+  const mineList = (crops ?? []).filter((c) => c.video_id === videoId);
+  const mine = mineList.length;
+  const others = (crops ?? []).length - mine;
+  const shown = showAll ? (crops ?? []) : mineList;
   async function confirm() {
     if (!ask) return;
     setBusy(true);
@@ -65,10 +69,13 @@ export default function PeopleDialog({ projectId, videoId, refresh, identify, on
         </div>
       )}
       {crops === null && <p><Spinner label="Loading" /> Loading…</p>}
-      {crops !== null && crops.length === 0 && <p className="muted">No pictures yet.</p>}
-      {crops !== null && crops.length > 0 && (
+      {crops !== null && others > 0 && (
+        <label className="switch small"><input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> Also show the {others} picture{others === 1 ? "" : "s"} of other or deleted videos in this project</label>
+      )}
+      {crops !== null && shown.length === 0 && <p className="muted">No pictures for this video yet.</p>}
+      {crops !== null && shown.length > 0 && (
         <div className="people-grid">
-          {crops.map((c) => (
+          {shown.map((c) => (
             <figure key={c.id} className="people-item">
               <img src={personCropUrl(c.id)} alt="" loading="lazy" />
               <figcaption className="small">

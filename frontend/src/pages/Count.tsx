@@ -469,6 +469,7 @@ export default function Count() {
     if (v && stopAt.current !== null && v.currentTime >= stopAt.current) { stopAt.current = null; v.pause(); }
   }, 50);
   // ---- who was it? ----
+  useEffect(() => { setPeople({ crops: [], needs_choice: [], running: [], searched_empty: [] }); }, [id]); // another video: never show the last one's pictures while this one loads
   useEffect(() => { // ask what the computer found; keep asking only while it is looking, or just after a mark was made
     let alive = true, timer: number | undefined;
     const poll = () => api.videoPeople(id).then((p) => {
