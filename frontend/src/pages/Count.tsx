@@ -13,8 +13,10 @@ import { nearestIndex } from "../lib/nearest";
 import { alignVideos, canCountTogether, columnsFor, mapTime, nudgeKey, countUrl, watchUrl, type Nudges } from "../lib/compare";
 import { isOpenable } from "../lib/videoRow";
 import { useFollowers } from "../hooks/useFollowers";
-import CompareTile from "../components/compare/CompareTile";
-import { nextInSession, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress } from "../lib/person";
+import { useCountSession } from "../hooks/useCountSession";
+import SessionRoles from "../components/SessionRoles";
+import CompareTile, { type TilePeople } from "../components/compare/CompareTile";
+import { nextInSession, ownerOf, personNote, pollNeeded, reviewKeyAction, sessionProgress } from "../lib/person";
 import { nextKept, prevKept, stillSpans, type Keyframes, type StillsState } from "../lib/stills";
 import { shouldRefocus, useShortcutsPaused } from "../lib/useShortcutState";
 import { useTick } from "../lib/useTick";
@@ -38,6 +40,7 @@ import LinesPanel from "../components/lines/LinesPanel";
 import PeopleDialog from "../components/PeopleDialog";
 import type { PersonBoxData } from "../components/PersonOverlay";
 import PeopleTimeline from "../components/PeopleTimeline";
+import VisitsPanel from "../components/VisitsPanel";
 import MatchReview from "../components/MatchReview";
 
 type LocalMark = Mark & { pending?: boolean };
@@ -95,7 +98,16 @@ export default function Count() {
   // who was it? (project switch "Identify people"): the computer finds the person behind each mark, the reviewer confirms when it is unsure
   const [identifyOn, setIdentifyOn] = useState(false);
   const identifyRef = useRef(false); identifyRef.current = identifyOn;
-  const [people, setPeople] = useState<VideoPeople>({ crops: [], needs_choice: [], running: [], searched_empty: [] });
+  const [peopleAll, setPeopleAll] = useState<VideoPeople>({ crops: [], needs_choice: [], running: [], searched_empty: [] }); // every camera of the session (just this video when single)
+  const [fmarks, setFmarks] = useState<Record<number, Mark[]>>({}); // the other cameras' marks
+  const people = useMemo<VideoPeople>(() => { // the main video's own people: all the rest of the page works on this, as for a single camera
+    const other = new Set(Object.values(fmarks).flatMap((ms) => ms.map((m) => m.id)));
+    if (other.size === 0) return peopleAll;
+    const mine = (m: number) => !other.has(m);
+    return { ...peopleAll, crops: peopleAll.crops.filter((c) => c.mark_id === null || mine(c.mark_id)), needs_choice: peopleAll.needs_choice.filter(mine),
+      running: peopleAll.running.filter(mine), searched_empty: (peopleAll.searched_empty ?? []).filter(mine) };
+  }, [peopleAll, fmarks]);
+  const [settingsKey, setSettingsKey] = useState(0); // bumps when the settings drawer closes (the bounce time may have changed)
   const [peopleKey, setPeopleKey] = useState(0); // bump to ask the server again
   const lastMarkAt = useRef<number | null>(null);
   const [showPeopleBoxes, setShowPeopleBoxes] = useState(() => { try { return localStorage.getItem("sv_people") !== "0"; } catch { return true; } });
@@ -203,18 +215,30 @@ export default function Count() {
   }, [together]); // eslint-disable-line react-hooks/exhaustive-deps
   const durations = useMemo(() => Object.fromEntries([video, ...followers].filter((v): v is Video => !!v && !!v.duration_s).map((v) => [v.id, v.duration_s as number])), [video, followers]);
   const fol = useFollowers(vref, id, followers.map((f) => f.id), alignment?.offsets ?? {}, durations);
+  const { cs, ensure, setRole, saveNudges, roleOf } = useCountSession(id, video?.project_id ?? null, withIds, toast.error);
+  const nudgesRef = useRef(nudges); nudgesRef.current = nudges;
+  useEffect(() => { // a saved session knows its cameras' alignment: it wins over what this browser remembered
+    if (together && cs && Object.keys(cs.nudges).length) setNudges(Object.fromEntries(Object.entries(cs.nudges).map(([k, v]) => [Number(k), v])));
+  }, [cs?.id, together]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ensureRef = useRef(ensure); ensureRef.current = ensure;
   const MR = useRef({ followers, offsets: alignment?.offsets ?? {}, id }); MR.current = { followers, offsets: alignment?.offsets ?? {}, id };
   useEffect(() => { // how many marks each other camera has
     if (!followers.length) return;
     let alive = true;
-    Promise.all(followers.map((f) => api.marks(f.id).then((ms) => [f.id, `IN ${ms.filter((m) => m.direction === "in").length} · OUT ${ms.filter((m) => m.direction === "out").length}`] as const)))
-      .then((r) => { if (alive) setFcounts(Object.fromEntries(r)); }).catch(() => {});
+    Promise.all(followers.map((f) => api.marks(f.id).then((ms) => [f.id, ms] as const)))
+      .then((r) => {
+        if (!alive) return;
+        setFmarks(Object.fromEntries(r));
+        setFcounts(Object.fromEntries(r.map(([fid, ms]) => [fid, `IN ${ms.filter((m) => m.direction === "in").length} · OUT ${ms.filter((m) => m.direction === "out").length}`])));
+      }).catch(() => {});
     return () => { alive = false; };
   }, [followers, fbump]);
+  useEffect(() => { if (!followers.length) setFmarks({}); }, [followers.length]);
   /** The same mark on the other cameras, at the matching moment of each. */
   const mirrorMark = useCallback(async (tActive: number, typeId: number) => {
     const { followers: fs, offsets: off, id: aid } = MR.current;
     if (!fs.length) return;
+    void ensure().then((sn) => { if (sn && !Object.keys(sn.nudges).length && Object.keys(nudgesRef.current).length) saveNudges(nudgesRef.current); }); // the first mark saves the session: a row in the project to continue later
     const done: number[] = [];
     await Promise.all(fs.map(async (f) => {
       const tf = mapTime(tActive, off, aid, f.id);
@@ -223,7 +247,7 @@ export default function Count() {
     }));
     mirrored.current.push(done);
     setFbump((b) => b + 1);
-  }, [toast]);
+  }, [toast, ensure, saveNudges]);
   const unmirror = useCallback(async () => {
     const done = mirrored.current.pop();
     if (!done?.length) return;
@@ -233,6 +257,7 @@ export default function Count() {
   const nudgeFollower = (fid: number, d: number) => setNudges((n) => {
     const next = { ...n, [fid]: Math.round(((n[fid] ?? 0) + d) * 10) / 10 };
     try { localStorage.setItem(nudgeKey([id, ...withIds]), JSON.stringify(next)); } catch { /* ignore */ }
+    saveNudges(next);
     return next;
   });
   const makeActive = (f: Video) => nav(`/videos/${f.id}?with=${[id, ...withIds.filter((x) => x !== f.id)].join(",")}&t=${fol.timeOf(f.id).toFixed(1)}`);
@@ -279,6 +304,7 @@ export default function Count() {
     setMarks((m) => [...m, tmp]);
     enqueue(async () => {
       try {
+        if (MR.current.followers.length) await ensureRef.current(); // the session (with the camera roles) exists before the first mark, so that mark is looked at by the right camera only
         const saved = await api.addMark(id, { time_s: t, marking_type_id: typeId });
         setMarks((m) => m.map((x) => (x.id === tmp.id ? saved : x)));
         setVersion((x) => x + 1);
@@ -469,28 +495,50 @@ export default function Count() {
     if (v && stopAt.current !== null && v.currentTime >= stopAt.current) { stopAt.current = null; v.pause(); }
   }, 50);
   // ---- who was it? ----
-  useEffect(() => { setPeople({ crops: [], needs_choice: [], running: [], searched_empty: [] }); }, [id]); // another video: never show the last one's pictures while this one loads
+  const [whoVideo, setWhoVideo] = useState(id); // the camera the mark being reviewed belongs to: the review is shown on that camera's tile, the main video never changes
+  const lookup = useMemo(() => { // every mark of every camera on screen, by id
+    const m = new Map<number, Mark>(marks.map((x) => [x.id, x]));
+    for (const ms of Object.values(fmarks)) for (const x of ms) m.set(x.id, x);
+    return m;
+  }, [marks, fmarks]);
+  useEffect(() => { setWhoVideo(id); }, [id]);
+  const lookupRef = useRef(lookup); lookupRef.current = lookup;
+  /** A mark's time on the main video's timeline. */
+  const mainTime = useCallback((m: Mark) => (m.video_id === id ? m.time_s : Math.max(0, mapTime(m.time_s, MR.current.offsets, m.video_id, id))), [id]);
+  const items = useMemo(() => peopleAll.needs_choice.flatMap((mid) => { const m = lookup.get(mid); return m ? [{ id: mid, time_s: mainTime(m) }] : []; }), [peopleAll.needs_choice, lookup, mainTime]); // unsure marks of every camera
+  const itemsRef = useRef(items); itemsRef.current = items;
+  const cropAll = useMemo(() => new Map(peopleAll.crops.filter((c) => c.mark_id !== null).map((c) => [c.mark_id as number, c.id])), [peopleAll.crops]);
+  const needAll = useMemo(() => new Set(peopleAll.needs_choice), [peopleAll.needs_choice]);
+  const runAll = useMemo(() => new Set(peopleAll.running), [peopleAll.running]);
+  // each row of the marks list shows the person found on the camera of ITS door: for an IN row on the OUT camera that is the other camera's mark
+  const owners = useMemo(() => {
+    if (!together) return null;
+    const cams = [{ videoId: id, role: roleOf(id), marks }, ...followers.map((f) => ({ videoId: f.id, role: roleOf(f.id), marks: fmarks[f.id] ?? [] }))];
+    return new Map(marks.map((m) => [m.id, ownerOf(m, id, cams, alignment?.offsets ?? {})]));
+  }, [together, id, marks, followers, fmarks, roleOf, alignment]);
+  useEffect(() => { setPeopleAll({ crops: [], needs_choice: [], running: [], searched_empty: [] }); setFmarks({}); }, [id]); // another video: never show the last one's pictures while this one loads
   useEffect(() => { // ask what the computer found; keep asking only while it is looking, or just after a mark was made
     let alive = true, timer: number | undefined;
-    const poll = () => api.videoPeople(id).then((p) => {
+    const poll = () => api.videoPeople(id, together).then((p) => {
       if (!alive) return;
-      setPeople(p);
+      setPeopleAll(p);
       if (identifyRef.current && pollNeeded(p.running, lastMarkAt.current, Date.now())) timer = window.setTimeout(poll, 3000);
     }, () => { /* the feature just stays quiet */ });
     poll();
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [id, peopleKey, identifyOn]);
+  }, [id, peopleKey, identifyOn, together]);
   const reviewMark = useMemo(() => { // the mark being decided, named on the video so it is clear which person to look for
-    const m = whoFor === null ? undefined : marks.find((x) => x.id === whoFor);
+    const m = whoFor === null ? undefined : lookup.get(whoFor);
     if (!m) return null;
     const t = m.marking_type_id === null ? undefined : types.find((x) => x.id === m.marking_type_id);
     return { label: t?.label ?? "Mark", color: typeColor(t), icon: directionIcon(t?.direction ?? null), time: fmtTime(m.time_s) };
-  }, [whoFor, marks, types]);
+  }, [whoFor, lookup, types]);
   const startWho = useCallback((m: LocalMark) => {
     if (m.id < 0) return;
     const v = vref.current;
-    if (v) { v.pause(); stopAt.current = null; v.currentTime = m.time_s; }
-    setSelectedId(m.id); setPickFor(null); setWhoFor(m.id); setWhoState(null);
+    if (v) { v.pause(); stopAt.current = null; v.currentTime = mainTime(m); } // another camera's mark: the main video goes to that moment, the tile of its own camera follows
+    if (m.video_id === id) setSelectedId(m.id);
+    setPickFor(null); setWhoVideo(m.video_id); setWhoFor(m.id); setWhoState(null);
     setTimeout(focusStage, 0);
     api.person(m.id).then(async (s) => {
       if (s.state === "failed" || (s.state === "none" && s.confident === null)) { // never looked at, or it failed: look now
@@ -500,7 +548,7 @@ export default function Count() {
       }
       setWhoState(s);
     }).catch((e) => { toast.error(e); setWhoFor(null); });
-  }, [focusStage, toast]);
+  }, [focusStage, toast, mainTime, id]);
   useEffect(() => { // while it is looking for the mark being reviewed, ask again soon
     if (whoFor === null || whoState?.state !== "running") return;
     let alive = true;
@@ -517,9 +565,10 @@ export default function Count() {
     if (!s0) { setWhoFor(null); return; }
     const s: ReviewSession = { ...s0, handled: [...s0.handled, fromId], [outcome]: s0[outcome] + 1 };
     const done = new Set(s.handled);
-    const remaining = marksRef.current.filter((m) => m.id > 0 && needRef.current.has(m.id) && !done.has(m.id));
-    const next = nextInSession(remaining, marksRef.current.find((m) => m.id === fromId)?.time_s ?? -1);
-    const nextMark = next === null ? undefined : remaining.find((m) => m.id === next);
+    const remaining = itemsRef.current.filter((i) => !done.has(i.id));
+    const from = lookupRef.current.get(fromId);
+    const next = nextInSession(remaining, from ? mainTime(from) : -1);
+    const nextMark = next === null ? undefined : lookupRef.current.get(next);
     if (!nextMark) {
       const parts = [s.chosen && `${s.chosen} chosen`, s.none && `${s.none} none of these`, s.skipped && `${s.skipped} skipped`].filter(Boolean);
       toast.success(`Review finished${parts.length ? `: ${parts.join(", ")}` : ""}.`);
@@ -528,7 +577,7 @@ export default function Count() {
     }
     setSession(s); sessionRef.current = s;
     startWho(nextMark);
-  }, [startWho, toast, focusStage]);
+  }, [startWho, toast, focusStage, mainTime]);
   const choosePersonRank = useCallback((rank: number) => {
     if (whoFor === null || whoBusy) return;
     const mid = whoFor;
@@ -538,11 +587,13 @@ export default function Count() {
   }, [whoFor, whoBusy, toast, focusStage, advance]);
   const clickPerson = useCallback((x: number, y: number) => {
     if (whoFor === null || whoBusy) return;
-    const mid = whoFor, t = vref.current?.currentTime ?? marksRef.current.find((m) => m.id === mid)?.time_s ?? 0;
+    const mid = whoFor, wm = lookupRef.current.get(mid);
+    const t = wm && wm.video_id !== id ? fol.timeOf(wm.video_id) : vref.current?.currentTime ?? wm?.time_s ?? 0; // the time of the camera that was clicked
+
     setWhoClick(false); setWhoBusy(true);
     api.pickPersonAt(mid, x, y, t).then(() => { manualFor.current = mid; setWhoState({ state: "running", confident: null, candidates: [], person: null }); })
       .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
-  }, [whoFor, whoBusy, toast, focusStage]);
+  }, [whoFor, whoBusy, toast, focusStage, id, fol]);
   useEffect(() => { // the clicked person was saved (or could not be): carry on like after any other choice
     const mid = manualFor.current;
     if (mid === null || mid !== whoFor || !whoState) return;
@@ -551,11 +602,11 @@ export default function Count() {
   }, [whoState, whoFor, toast, advance]);
   const nonePerson = useCallback(() => {
     if (whoFor === null || whoBusy) return;
-    const mid = whoFor, had = cropByMark.has(mid);
+    const mid = whoFor, had = cropAll.has(mid);
     setWhoBusy(true);
     (had ? api.clearPerson(mid) : Promise.resolve()).then(() => api.dismissPerson(mid)).then(() => { setPeopleKey((k) => k + 1); advance(mid, "none"); })
       .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
-  }, [whoFor, whoBusy, cropByMark, toast, focusStage, advance]);
+  }, [whoFor, whoBusy, cropAll, toast, focusStage, advance]);
   const skipPerson = useCallback(() => { if (whoFor !== null && sessionRef.current && !whoBusy) advance(whoFor, "skipped"); }, [whoFor, whoBusy, advance]);
   useEffect(() => { // keys while a review is open: 1-3 choose, 0/N none of these, S skip, Esc stop. They win over the counting keys.
     if (whoFor === null) return;
@@ -573,9 +624,8 @@ export default function Count() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [whoFor, whoState, whoClick, choosePersonRank, nonePerson, skipPerson, endReview]);
   const startSession = useCallback(() => {
-    const todo = marksRef.current.filter((m) => m.id > 0 && needRef.current.has(m.id));
-    const first = nextInSession(todo, vref.current?.currentTime ?? -1); // from where the video is, wrapping round
-    const m = todo.find((x) => x.id === first);
+    const first = nextInSession(itemsRef.current, vref.current?.currentTime ?? -1); // from where the video is, wrapping round
+    const m = first === null ? undefined : lookupRef.current.get(first);
     if (!m) return;
     const s: ReviewSession = { handled: [], chosen: 0, none: 0, skipped: 0 };
     setSession(s); sessionRef.current = s;
@@ -599,8 +649,33 @@ export default function Count() {
   }, [batchTotal, people.running, toast]);
   const emptySet = useMemo(() => new Set(people.searched_empty ?? []), [people.searched_empty]);
   const waitingMarks = useMemo(() => marks.filter((m) => m.id > 0 && !cropByMark.has(m.id) && !needSet.has(m.id) && !runSet.has(m.id) && !emptySet.has(m.id)).length, [marks, cropByMark, needSet, runSet, emptySet]);
-  const reviewIds = useMemo(() => reviewList(marks, people.needs_choice), [marks, people.needs_choice]);
+  const reviewIds = useMemo(() => items.map((i) => i.id), [items]);
   const reviewProgress = sessionProgress(session?.handled.length ?? 0, reviewIds.filter((id0) => !session?.handled.includes(id0)).length);
+  const reviewNoteText = whoClick ? "Click where the person is on the video." : whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…";
+  /** The other cameras' tiles: green boxes of their saved people, and the review when the mark being decided is theirs. */
+  const tilePeople = (f: Video): TilePeople | undefined => {
+    const reviewing = whoFor !== null && whoVideo === f.id;
+    const boxes = showPeopleBoxes ? peopleAll.crops.filter((c) => c.video_id === f.id && c.mark_id !== null && c.track.length > 0).map((c) => ({ markId: c.mark_id as number, label: "✓ " + (c.marking_label ?? ""), track: c.track })) : [];
+    if (!reviewing && boxes.length === 0) return undefined;
+    return {
+      boxes, review: reviewing ? { markId: whoFor, candidates: whoState?.candidates ?? [] } : null, note: reviewNoteText, busy: whoBusy, clicking: reviewing && whoClick,
+      mark: reviewing ? reviewMark : null, progress: session ? `Mark ${reviewProgress.index} of ${reviewProgress.total}` : undefined,
+      hint: session ? "Keys: 1-3 choose · C click the person · 0 none of these · S skip · Esc stop" : "Keys: 1-3 choose · C click the person · 0 none of these · Esc cancel",
+      onChoose: choosePersonRank, onNone: nonePerson, onClickPerson: () => setWhoClick((c) => !c), onCancel: endReview, onSkip: session ? skipPerson : undefined, onPick: clickPerson,
+    };
+  };
+  /** What each row of the marks list shows (photo, "?", looking): taken from the mark that really carries the person. */
+  const rowPeople = useMemo(() => {
+    const of = (rowId: number) => (owners ? owners.get(rowId) ?? null : rowId);
+    const crop = new Map<number, number>(), need = new Set<number>(), run = new Set<number>();
+    for (const m of marks) {
+      const o = of(m.id); if (o === null) continue;
+      const c = cropAll.get(o); if (c !== undefined) crop.set(m.id, c);
+      if (needAll.has(o)) need.add(m.id);
+      if (runAll.has(o)) run.add(m.id);
+    }
+    return { cropByMark: crop, needs: need, running: run, onWho: (m: { id: number }) => { const o = of(m.id); const om = o === null ? undefined : lookupRef.current.get(o); if (om) { setSession(null); sessionRef.current = null; startWho(om); } } };
+  }, [marks, owners, cropAll, needAll, runAll, startWho]);
   const [matching, setMatching] = useState(false);
   const colorByLabel = useMemo(() => new Map(types.map((t) => [t.label, t.color])), [types]);
   const seekToPerson = useCallback((c: PersonCrop) => { // from a photo at the bottom: jump to it in the video and scroll up to the video
@@ -639,6 +714,7 @@ export default function Count() {
                 <Button size="sm" variant="primary" onClick={() => openGroupTogether("count")} title="Count this video and the cameras it was recorded together with, at once">Count together</Button>
                 <Button size="sm" onClick={() => openGroupTogether("watch")} title="Only watch them side by side">⧉ Side by side</Button>
               </>}
+              {followers.length > 0 && video && <SessionRoles cameras={[video, ...followers].map((v) => ({ id: v.id, label: v.camera_name ?? v.name }))} roleOf={roleOf} onChange={(vid, r) => void setRole(vid, r)} />}
               {followers.length > 0 && <span className="badge unknown" title="One key press marks every camera shown. Edits, deletes and points only change the main video.">Counting together · {followers.length + 1} cameras</span>}
               {followers.length > 0 && <Link className="btn sm" to={`/compare?ids=${[id, ...withIds].join(",")}`} title="Only watch them side by side">Watch only</Link>}
               {!noVideo && <span className={`kbd-state ${paused ? "off" : "on"}`} role="status"
@@ -700,14 +776,14 @@ export default function Count() {
             </div>
           )}
           <VideoViewport ref={viewport} videoRef={vref} stageRef={stage} src={streamUrl(id)} fps={video.fps}
-            points={pointMarks} selectedId={selectedId} showPoints={showPoints} muted={muted} pickMode={pickFor !== null || whoClick}
+            points={pointMarks} selectedId={selectedId} showPoints={showPoints} muted={muted} pickMode={pickFor !== null || (whoClick && whoVideo === id)}
             roi={roi} editRoi={editRoi && stillMomentsOn && pickFor === null} onRoiChange={changeRoi}
             lines={lines} editLines={editLines && pickFor === null} selectedLineId={selectedLineId} onSelectLine={setSelectedLineId} onLinesChange={changeLines}
-            onPick={whoClick ? clickPerson : placePoint} onToggle={togglePlay}
-            people={personBoxes} review={whoFor === null ? null : { markId: whoFor, candidates: whoState?.candidates ?? [] }}
+            onPick={whoClick && whoVideo === id ? clickPerson : placePoint} onToggle={togglePlay}
+            people={personBoxes} review={whoFor === null || whoVideo !== id ? null : { markId: whoFor, candidates: whoState?.candidates ?? [] }}
             reviewMark={reviewMark}
-            reviewNote={whoClick ? "Click where the person is on the video." : whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…"}
-            reviewBusy={whoBusy} onChoosePerson={choosePersonRank} onNonePerson={nonePerson} onClickPerson={() => setWhoClick((c) => !c)} clickingPerson={whoClick} onCancelReview={endReview}
+            reviewNote={reviewNoteText}
+            reviewBusy={whoBusy} onChoosePerson={choosePersonRank} onNonePerson={nonePerson} onClickPerson={() => setWhoClick((c) => !c)} clickingPerson={whoClick && whoVideo === id} onCancelReview={endReview}
             reviewProgress={session ? `Mark ${reviewProgress.index} of ${reviewProgress.total}` : undefined}
             reviewHint={session ? "Keys: 1-3 choose · C click the person · 0 none of these · S skip · Esc stop" : "Keys: 1-3 choose · C click the person · 0 none of these · Esc cancel"}
             onSkipPerson={session ? skipPerson : undefined}
@@ -719,7 +795,7 @@ export default function Count() {
           {followers.map((f) => (
             <CompareTile key={f.id} video={f} playable register={fol.register(f.id)} nudge={nudges[f.id] ?? 0} audio={false} big={false} noCount showRoi={editRoi && stillMomentsOn} chip={fcounts[f.id]}
               onNudge={(d) => nudgeFollower(f.id, d)} onFocus={() => makeActive(f)} focusTitle="Make this the main video (its marks show on the right)"
-              onRemove={() => dropFollower(f.id)} onTogglePlay={togglePlay} timeOf={() => fol.timeOf(f.id)} />
+              onRemove={() => dropFollower(f.id)} onTogglePlay={togglePlay} timeOf={() => fol.timeOf(f.id)} people={tilePeople(f)} />
           ))}
           </div>
           <ControllerBar videoRef={vref} duration={duration} playing={playing} rate={rate} muted={muted} onToggleMute={toggleMute} marks={timelineMarks}
@@ -753,12 +829,12 @@ export default function Count() {
             <h3>Marks ({marks.length}) <span className="small muted">newest first</span></h3>
             <MarksList marks={marks} types={types} currentId={nearestId} selectedId={selectedId} pickingId={pickFor}
               onSeek={seekTo} onPatch={patchMark} onDelete={removeMark} onPlacePoint={startPick} onClearPoint={clearPoint} onReplay={replay} onDone={focusStage} noVideo={noVideo}
-              people={identifyOn || people.crops.length > 0 ? { cropByMark, needs: needSet, running: runSet, onWho: (m) => { setSession(null); sessionRef.current = null; startWho(m); } } : undefined} />
+              people={identifyOn || people.crops.length > 0 ? rowPeople : undefined} />
           </section>
           {!noVideo && <Legend bindings={settings.key_bindings} types={types} />}
         </aside>
 
-        {showSettings && <SettingsDrawer projectId={video.project_id} onMarkingsChange={setTypes} onStillMomentsChange={setStillMomentsOn} onIdentifyPeopleChange={setIdentifyOn} onClose={() => { setShowSettings(false); setTimeout(focusStage, 0); }} />}
+        {showSettings && <SettingsDrawer projectId={video.project_id} onMarkingsChange={setTypes} onStillMomentsChange={setStillMomentsOn} onIdentifyPeopleChange={setIdentifyOn} onClose={() => { setShowSettings(false); setSettingsKey((k) => k + 1); setTimeout(focusStage, 0); }} />}
       </div>
 
       <div className="result-wrap">
@@ -768,6 +844,9 @@ export default function Count() {
       <div className="pt-wrap">
         <PeopleTimeline reid={people.reid ?? false} onMatch={() => setMatching(true)} crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} selectedMarkId={selectedId}
           waiting={identifyOn ? reviewIds.length : 0} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onReview={startSession} />
+        <VisitsPanel videoId={id} sessionId={cs?.id ?? null} crops={people.crops} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onOpenSettings={() => setShowSettings(true)}
+          refresh={`${peopleKey}:${settingsKey}:${people.crops.map((c) => `${c.id}.${c.match_source}.${c.matched_crop_id}.${c.clock_at}`).join(",")}`}
+          onRecordedAt={() => { api.video(id).then(setVideo).catch(() => {}); setPeopleKey((k) => k + 1); }} />
       </div>
       {matching && <MatchReview crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} onSeek={seekToPerson}
         onChanged={() => setPeopleKey((k) => k + 1)} onClose={() => { setMatching(false); setTimeout(focusStage, 0); }} />}

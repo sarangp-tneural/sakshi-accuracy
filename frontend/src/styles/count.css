@@ -243,3 +243,31 @@
 .mgrid > .cmp-tile { align-self: stretch; }
 .mgrid > .cmp-tile > .cmp-stage, .mgrid > .cmp-tile > .cmp-na { flex: 1; min-height: 0; aspect-ratio: auto; height: auto; }
 .mcell.cmp-tile > .stage { border-radius: 0; }
+
+/* Visits: how long people stayed, under the People timeline */
+.pt-wrap { display: flex; flex-direction: column; gap: var(--s-4); }
+.vp { display: flex; flex-direction: column; gap: var(--s-3); }
+.vp-edit { flex-wrap: wrap; gap: var(--s-2); padding: var(--s-2) var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.vp-note { margin: 0; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); border: 1px solid var(--warn); color: var(--warn); font-size: var(--fs-sm); }
+.vp-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--s-3); }
+.vp-tile { display: flex; flex-direction: column; gap: 2px; padding: var(--s-3); border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface-2); }
+.vp-tile .cl { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.vp-tile b { font-size: 28px; line-height: 1.15; }
+.vp-tile.warn b { color: var(--warn); }
+.vp-table td, .vp-table th { vertical-align: middle; }
+.vp-table tr.bounced { background: rgba(251, 191, 36, .07); }
+.vp-photo { display: block; height: 64px; width: 40px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); background: var(--surface-2); }
+.vp .pcrop-btn { padding: 0; border: none; background: none; cursor: zoom-in; line-height: 0; }
+.vp .pcrop-btn:disabled { cursor: default; }
+.vp-foot { margin: 0; }
+.linklike { background: none; border: none; padding: 0; color: var(--primary); font: inherit; cursor: pointer; text-decoration: underline dotted; }
+
+/* counting together: what each camera watches */
+.roles { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.role { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--border); border-radius: 99px; background: var(--surface-2); font-size: var(--fs-xs); }
+.role-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.role select { padding: 0 2px; font-size: var(--fs-xs); border: none; background: transparent; color: inherit; }
+.role-in { border-color: var(--in, #6ea8fe); } .role-out { border-color: var(--out, #fb923c); }
+
+.session-row { align-items: center; padding: 6px 0; border-top: 1px solid var(--border, #e5e7eb); }
+.session-row:first-child { border-top: 0; }

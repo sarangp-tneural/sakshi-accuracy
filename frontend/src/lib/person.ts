@@ -39,6 +39,28 @@ export function reviewList(marks: { id: number; time_s: number }[], needsChoice:
   return marks.filter((m) => need.has(m.id)).sort((a, b) => a.time_s - b.time_s).map((m) => m.id);
 }
 
+export type CamRole = "in" | "out" | "both";
+const roleAllows = (role: CamRole, direction: string | null) => role === "both" || direction === role;
+
+/** Which mark carries the person behind a row of the marks list? In a counting session each camera only finds the people of its own door,
+ *  so an IN row on the OUT camera is really about the IN mark the other camera made at that moment (mirrored marks sit at the same moment).
+ *  `cams` has the main camera too; `offsets` are the cameras' alignment (lib/compare). Null when no camera can have it. */
+export function ownerOf(row: { id: number; time_s: number; direction: string | null }, mainId: number, cams: { videoId: number; role: CamRole; marks: { id: number; time_s: number; direction: string | null }[] }[],
+  offsets: Record<number, number>, window = 1.5): number | null {
+  const main = cams.find((c) => c.videoId === mainId);
+  if (!main || roleAllows(main.role, row.direction)) return row.id;
+  let best: { id: number; d: number } | null = null;
+  for (const c of cams) {
+    if (c.videoId === mainId || !roleAllows(c.role, row.direction)) continue;
+    for (const m of c.marks) {
+      if (m.direction !== row.direction) continue;
+      const d = Math.abs(m.time_s - (offsets[c.videoId] ?? 0) + (offsets[mainId] ?? 0) - row.time_s);
+      if (d <= window && (!best || d < best.d)) best = { id: m.id, d };
+    }
+  }
+  return best ? best.id : null;
+}
+
 /** The mark after `current` in the review list, wrapping round; the first one when `current` is not in it; null for an empty list. */
 export function nextToReview(list: number[], current: number | null): number | null {
   if (list.length === 0) return null;

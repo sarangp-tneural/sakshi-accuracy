@@ -4,18 +4,30 @@ import base64
 import binascii
 import json
 import shutil
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import Mark, PersonCrop
+from .models import Mark, PersonCrop, Video
 from .storage import candidates_dir, people_dir
 from .vision import reid
 from .vision.pipeline import Found, norm_box
 
 CANDIDATES = "candidates.json"
+
+
+def clock_of(started_at: datetime | None, time_s: float) -> datetime | None:
+    """The real time of a moment `time_s` seconds into a video that really started at `started_at` (None when that is not known)."""
+    return started_at + timedelta(seconds=time_s) if started_at is not None else None
+
+
+def refresh_clock(db: Session, video: Video) -> None:
+    """The video's recorded-at changed: every picture of it gets its real time again (cleared when the video has none)."""
+    for c in db.scalars(select(PersonCrop).where(PersonCrop.video_id == video.id)):
+        c.clock_at = clock_of(video.started_at, c.time_s)
 
 
 def write_candidates(video_id: int, mark_id: int, found: Found) -> dict:
@@ -78,6 +90,8 @@ def choose(db: Session, mark: Mark, project_id: int, video_name: str, marking_la
     crop.source = source
     crop.overridden = (source == "reviewer" and rank != 1) if overridden is None else overridden
     crop.embedding = None  # a new picture: its appearance vector is computed again when needed
+    video = db.get(Video, mark.video_id)
+    crop.clock_at = clock_of(video.started_at if video else None, mark.time_s)
     db.flush()  # the id names the file
     dest = people_dir(project_id) / f"{crop.id}.jpg"
     shutil.copyfile(src, dest)
@@ -125,7 +139,8 @@ def restore_person(db: Session, project_id: int, mark: Mark, video_name: str, ma
         return None
     crop = PersonCrop(project_id=project_id, video_id=mark.video_id, mark_id=mark.id, video_name=video_name, time_s=mark.time_s,
                       direction=mark.direction, marking_label=marking_label, box=list(p.box), track=[list(r) for r in p.track],
-                      source=p.source, overridden=p.overridden, file="")
+                      source=p.source, overridden=p.overridden, file="",
+                      clock_at=clock_of(getattr(db.get(Video, mark.video_id), "started_at", None), mark.time_s))
     if p.match_source == "none" or (p.match_source == "reviewer" and p.match_in_time_s is not None):
         crop.match_source, crop.match_rank = p.match_source, p.match_rank  # the link itself is made by link_restored_matches
     db.add(crop)
@@ -200,22 +215,39 @@ def ensure_features(db: Session, crops: list[PersonCrop]) -> None:
 
 
 def suggest_ins(db: Session, out: PersonCrop, n: int = 3) -> list[dict]:
-    """The n earlier IN pictures of the same video that look most like this OUT picture, best first:
-    [{id, score, time_s, taken}] (taken = the OUT picture that already claimed that IN, if any)."""
+    """The n earlier IN pictures that look most like this OUT picture, best first: [{id, score, time_s, taken, video_id, video_name,
+    clock_at}] (taken = the OUT picture that already claimed that IN, if any).
+    A video on its own: the IN pictures of the same video, earlier in the video. A video in a counting session: the IN pictures of
+    every camera of the session (an entrance camera, say), earlier in REAL time (both pictures need a real time for that; a picture
+    of another camera without one cannot be compared and is left out)."""
+    from . import sessions
+
     if out.video_id is None:
         return []
-    group = list(db.scalars(select(PersonCrop).where(PersonCrop.video_id == out.video_id,
-                                                      PersonCrop.direction.in_(("in", "out")))))
-    ins = [c for c in group if c.direction == "in" and c.time_s < out.time_s]
+    scope = sessions.scope_video_ids(db, out.video_id)
+    group = list(db.scalars(select(PersonCrop).where(PersonCrop.video_id.in_(scope), PersonCrop.direction.in_(("in", "out")))))
+    cross = len(scope) > 1
+    if cross and out.clock_at is not None:
+        out_when = out.clock_at.timestamp()
+        ins = [c for c in group if c.direction == "in" and c.clock_at is not None and c.clock_at.timestamp() < out_when]
+    else:  # one video, or the OUT has no real time: only pictures of its own video can be ordered (by video time)
+        out_when = out.time_s
+        ins = [c for c in group if c.direction == "in" and c.video_id == out.video_id and c.time_s < out.time_s]
     if not ins:
         return []
     ensure_features(db, [out, *ins])
     if out.embedding is None:
         return []
     claimed = {c.matched_crop_id: c.id for c in group if c.matched_crop_id and c.id != out.id}
-    return reid.rank_ins(out.embedding, out.time_s,
-                         [{"id": c.id, "time_s": c.time_s, "feat": c.embedding, "taken": claimed.get(c.id)} for c in ins],
-                         settings.reid_colour_weight, n)
+    when = (lambda c: c.clock_at.timestamp()) if (cross and out.clock_at is not None) else (lambda c: c.time_s)
+    ranked = reid.rank_ins(out.embedding, out_when,
+                           [{"id": c.id, "time_s": c.time_s, "at": when(c), "feat": c.embedding, "taken": claimed.get(c.id)} for c in ins],
+                           settings.reid_colour_weight, n)
+    by_id = {c.id: c for c in ins}
+    for r in ranked:
+        c = by_id[r["id"]]
+        r.update(video_id=c.video_id, video_name=c.video_name, clock_at=c.clock_at)
+    return ranked
 
 
 def set_match(db: Session, out: PersonCrop, target: PersonCrop | None, rank: int | None) -> None:

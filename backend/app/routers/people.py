@@ -6,12 +6,12 @@ from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .. import control, person_store, worker
+from .. import control, person_store, sessions, visits, worker
 from ..config import settings
 from ..db import get_db
 from ..deps import current_user, get_mark, get_person_crop, get_project, get_video
 from ..models import Mark, MarkingType, PersonCrop, Project, User, Video
-from ..schemas import (MatchIn, PersonCandidateOut, PersonChoiceIn, PersonClickIn, PersonCropOut, PersonStateOut, PersonStatsOut,
+from ..schemas import (VisitsOut, MatchIn, PersonCandidateOut, PersonChoiceIn, PersonClickIn, PersonCropOut, PersonStateOut, PersonStatsOut,
                        ReidSuggestionOut, ReidSuggestionsOut, VideoPeopleOut)
 
 router = APIRouter(tags=["people"])
@@ -35,6 +35,13 @@ def check_can_identify(project: Project, v: Video) -> None:
         raise HTTPException(409, "Video is not ready")
     if not v.lines:
         raise HTTPException(409, "Draw a line on the video first (Lines)")
+
+
+def check_role(db: Session, m: Mark) -> None:
+    """In a counting session each person is looked for on one camera only: IN marks on the IN door camera, OUT marks on the OUT door one."""
+    role = sessions.role_of(db, m.video_id)
+    if not sessions.role_allows(role, m.direction):
+        raise HTTPException(409, f"This mark is identified on the {'OUT' if role == 'in' else 'IN'} door camera, not this one")
 
 
 def start_identify(mark_id: int) -> None:
@@ -61,24 +68,33 @@ def state_of(db: Session, m: Mark) -> PersonStateOut:
 
 
 @router.get("/videos/{video_id}/people", response_model=VideoPeopleOut)
-def video_people(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def video_people(video_id: int, scope: str = "video", db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """scope=session: also the other cameras of this video's counting session (each person is found on the camera of its own door,
+    so a screen with several cameras needs all of them). Default: this video only."""
     get_video(db, user, video_id)
-    crops = db.scalars(select(PersonCrop).where(PersonCrop.video_id == video_id).order_by(PersonCrop.time_s, PersonCrop.id)).all()
-    mark_ids = list(db.scalars(select(Mark.id).where(Mark.video_id == video_id).order_by(Mark.time_s)).all())
-    running = control.persons_running(mark_ids)
-    saved = {c.mark_id for c in crops}
-    needs, empty = [], []
-    for mid in mark_ids:
-        if mid in running or mid in saved:
-            continue
-        data = person_store.read_candidates(video_id, mid)
-        if data and data.get("candidates"):
-            needs.append(mid)
-        elif data:
-            empty.append(mid)
+    ids = sessions.scope_video_ids(db, video_id) if scope == "session" else [video_id]
+    crops: list[PersonCrop] = []
+    needs: list[int] = []
+    empty: list[int] = []
+    running_all: list[int] = []
+    for vid in ids:
+        crops += db.scalars(select(PersonCrop).where(PersonCrop.video_id == vid).order_by(PersonCrop.time_s, PersonCrop.id)).all()
+        role = sessions.role_of(db, vid)  # in a counting session a camera only reviews the marks of its own door
+        mark_ids = [mid for mid, d in db.execute(select(Mark.id, Mark.direction).where(Mark.video_id == vid).order_by(Mark.time_s)).all()
+                    if sessions.role_allows(role, d)]
+        running = control.persons_running(mark_ids)
+        saved = {c.mark_id for c in crops if c.video_id == vid}
+        running_all += [m for m in mark_ids if m in running]
+        for mid in mark_ids:
+            if mid in running or mid in saved:
+                continue
+            data = person_store.read_candidates(vid, mid)
+            if data and data.get("candidates"):
+                needs.append(mid)
+            elif data:
+                empty.append(mid)
     return VideoPeopleOut(crops=[PersonCropOut.model_validate(c) for c in crops], needs_choice=needs,
-                          running=[m for m in mark_ids if m in running], searched_empty=empty,
-                          reid=person_store.reid_available())
+                          running=running_all, searched_empty=empty, reid=person_store.reid_available())
 
 
 BATCH_TTL_S = 6 * 3600  # a long queue of marks must not lose its place because the flags expired
@@ -91,7 +107,9 @@ def detect_all(video_id: int, db: Session = Depends(get_db), user: User = Depend
     looked at). They go through the vision worker one after another; Cancel stops the rest."""
     v = get_video(db, user, video_id)
     check_can_identify(get_project(db, user, v.project_id), v)
-    mark_ids = list(db.scalars(select(Mark.id).where(Mark.video_id == video_id).order_by(Mark.time_s)).all())
+    role = sessions.role_of(db, video_id)  # a counting session's camera role: only the marks it can see are identified
+    mark_ids = [mid for mid, d in db.execute(select(Mark.id, Mark.direction).where(Mark.video_id == video_id).order_by(Mark.time_s)).all()
+                if sessions.role_allows(role, d)]
     saved = set(db.scalars(select(PersonCrop.mark_id).where(PersonCrop.video_id == video_id, PersonCrop.mark_id.is_not(None))).all())
     running = control.persons_running(mark_ids)
     todo = [m for m in mark_ids if m not in saved and m not in running and not person_store.read_candidates(video_id, m)][:MAX_BATCH]
@@ -109,6 +127,15 @@ def cancel_all(video_id: int, db: Session = Depends(get_db), user: User = Depend
         control.person_clear(mid)
 
 
+@router.get("/videos/{video_id}/visits", response_model=VisitsOut)
+def video_visits(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """How long the matched people stayed (real time) and the bounce rate, from this video's IN/OUT pictures."""
+    v = get_video(db, user, video_id)
+    crops = list(db.scalars(select(PersonCrop).where(PersonCrop.video_id == video_id)))
+    bounce_s = get_project(db, user, v.project_id).bounce_s
+    return VisitsOut(**visits.build_visits(crops, bounce_s), started_at=v.started_at)
+
+
 @router.get("/projects/{project_id}/people-stats", response_model=PersonStatsOut)
 def people_stats(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     get_project(db, user, project_id)
@@ -120,6 +147,7 @@ def detect(mark_id: int, db: Session = Depends(get_db), user: User = Depends(cur
     m = get_mark(db, user, mark_id)
     v = get_video(db, user, m.video_id)
     check_can_identify(get_project(db, user, v.project_id), v)
+    check_role(db, m)
     if not control.person_running(m.id):
         start_identify(m.id)
     return PersonStateOut(state="running")
@@ -150,6 +178,7 @@ def choose_by_click(mark_id: int, body: PersonClickIn, db: Session = Depends(get
     m = get_mark(db, user, mark_id)
     v = get_video(db, user, m.video_id)
     check_can_identify(get_project(db, user, v.project_id), v)
+    check_role(db, m)
     if control.person_running(m.id):
         raise HTTPException(409, "Still looking; try again in a moment")
     control.person_start(m.id)
@@ -227,7 +256,8 @@ def suggestions(crop_id: int, db: Session = Depends(get_db), user: User = Depend
     c = _out_crop(db, user, crop_id)
     out = ReidSuggestionsOut(available=person_store.reid_available(), matched_crop_id=c.matched_crop_id, match_source=c.match_source)
     if out.available:
-        out.suggestions = [ReidSuggestionOut(crop_id=r["id"], score=r["score"], time_s=r["time_s"], taken_by=r["taken"])
+        out.suggestions = [ReidSuggestionOut(crop_id=r["id"], score=r["score"], time_s=r["time_s"], taken_by=r["taken"], video_id=r["video_id"],
+                                             video_name=r["video_name"], clock_at=r["clock_at"])
                            for r in person_store.suggest_ins(db, c)]
     return out
 
@@ -238,8 +268,9 @@ def set_match(crop_id: int, body: MatchIn, db: Session = Depends(get_db), user: 
     target = None
     if body.in_crop_id is not None:
         target = db.get(PersonCrop, body.in_crop_id)
-        if not target or target.project_id != c.project_id or target.video_id != c.video_id or target.direction != "in" or target.id == c.id:
-            raise HTTPException(422, "That is not an IN picture of the same video")
+        if (not target or target.project_id != c.project_id or not sessions.same_scope(db, c.video_id, target.video_id)
+                or target.direction != "in" or target.id == c.id):
+            raise HTTPException(422, "That is not an IN picture of the same video or counting session")
     person_store.set_match(db, c, target, body.rank)
     return PersonCropOut.model_validate(c)
 

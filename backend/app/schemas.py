@@ -22,6 +22,7 @@ class ProjectPatch(BaseModel):
     keep_format: bool | None = None
     identify_people: bool | None = None
     person_model: str | None = None  # one of vision/catalog.py CHOICES, or "" to go back to the server's default
+    bounce_s: int | None = Field(default=None, ge=5, le=86400)  # a visit shorter than this is a bounce
 
     @field_validator("person_model")
     @classmethod
@@ -40,6 +41,7 @@ class ProjectOut(BaseModel):
     keep_format: bool = True  # videos keep the stream's own format (no conversion)
     identify_people: bool = False  # each new mark is matched to the person behind it
     person_model: str | None = None  # the detector chosen for this project; None = the server's default
+    bounce_s: int = 120  # a matched visit shorter than this many seconds is a bounce
     created_at: datetime
     # filled in by the list endpoint (zeros for a project that was just created)
     video_count: int = 0
@@ -71,6 +73,22 @@ class VirtualLine(BaseModel):
     color: str = Field(default="#ffcc00", pattern=r"^#[0-9a-fA-F]{6}$")
     # Which side of the arrow p1->p2 counts as IN, as seen on screen (y down). None = not set.
     in_side: Literal["left", "right"] | None = None
+
+
+class VideoPatch(BaseModel):
+    """started_at: when the video REALLY started (needed for stay times). Send null to clear it."""
+    started_at: datetime | None = None
+
+    @field_validator("started_at")
+    @classmethod
+    def _aware_and_sane(cls, v: datetime | None) -> datetime | None:
+        if v is None:
+            return None
+        if v.tzinfo is None:
+            raise ValueError("started_at needs a time zone (send an ISO time with Z or an offset)")
+        if not (2000 <= v.year <= 2100):
+            raise ValueError("started_at is not a plausible date")
+        return v
 
 
 class LinesIn(BaseModel):
@@ -340,7 +358,91 @@ class PersonCropOut(BaseModel):
     overridden: bool
     matched_crop_id: int | None = None  # OUT pictures: the earlier IN picture a person confirmed as the same person
     match_source: str | None = None  # reviewer (matched) | none (checked, nobody) | null (not checked yet)
+    clock_at: datetime | None = None  # the real time of this moment; null when the video has no recorded-at
     created_at: datetime
+
+
+SessionRole = Literal["in", "out", "both"]
+
+
+class SessionIn(BaseModel):
+    video_ids: list[int] = Field(min_length=2, max_length=3)  # the cameras counted together (the page shows up to 3)
+
+
+class SessionPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    nudges: dict[int, float] | None = None  # {video id: seconds}: by-hand alignment of each camera
+    roles: dict[int, SessionRole] | None = None  # {video id: role}
+
+    @field_validator("nudges")
+    @classmethod
+    def _small(cls, v):
+        if v is not None and any(abs(x) > 3600 for x in v.values()):
+            raise ValueError("a nudge is at most an hour")
+        return v
+
+
+class SessionVideoOut(BaseModel):
+    video_id: int
+    role: SessionRole
+    name: str
+    camera_name: str | None = None
+    status: str
+    started_at: datetime | None = None
+    duration_s: float | None = None
+    video_removed_at: datetime | None = None
+    mark_in: int = 0
+    mark_out: int = 0
+
+
+class SessionOut(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    nudges: dict[int, float]
+    created_at: datetime
+    updated_at: datetime
+    videos: list[SessionVideoOut]
+
+
+class VisitOut(BaseModel):
+    in_id: int  # the IN picture
+    out_id: int  # the OUT picture
+    in_at: datetime  # real times
+    out_at: datetime
+    stay_s: float
+    bounced: bool
+    in_video_id: int | None
+    out_video_id: int | None
+    in_video_name: str
+    out_video_name: str
+
+
+class VisitProblemOut(BaseModel):
+    in_id: int
+    out_id: int
+    why: Literal["no_clock", "out_before_in"]  # the video has no recorded-at | the OUT is earlier than its IN
+
+
+class VisitStatsOut(BaseModel):
+    matched: int
+    average_s: float | None
+    median_s: float | None
+    shortest_s: float | None
+    longest_s: float | None
+    bounced: int
+    bounce_rate: float | None  # 0..1; null with no visits
+    still_inside: int  # IN pictures nobody left as
+    out_no_in: int  # OUT pictures checked and found to have no IN
+    out_unchecked: int  # OUT pictures not matched yet
+
+
+class VisitsOut(BaseModel):
+    visits: list[VisitOut]
+    problems: list[VisitProblemOut]
+    stats: VisitStatsOut
+    bounce_s: int
+    started_at: datetime | None  # the video's real start (null: set "Recorded at" to get real times)
 
 
 class PersonStateOut(BaseModel):
@@ -363,6 +465,9 @@ class ReidSuggestionOut(BaseModel):
     crop_id: int  # the IN picture
     score: float
     time_s: float
+    video_id: int | None = None  # which camera it is from (a session: may be another video than the OUT picture's)
+    video_name: str = ""
+    clock_at: datetime | None = None
     taken_by: int | None = None  # another OUT picture already matched with this IN picture
 
 

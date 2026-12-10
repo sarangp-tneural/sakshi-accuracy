@@ -40,6 +40,8 @@ class Project(Base):
     identify_people: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # which detector finds the people (vision/catalog.py CHOICES); null = the server's default (config person_model)
     person_model: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # a visitor who stays shorter than this (seconds, real time between the matched IN and OUT) counts as a bounce; differs per shop
+    bounce_s: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -108,6 +110,27 @@ class RecordingGroup(Base):
     source_group_id: Mapped[int | None] = mapped_column(ForeignKey("camera_groups.id", ondelete="SET NULL"), nullable=True, index=True)  # the saved group it was started from
     name: Mapped[str | None] = mapped_column(String(100), nullable=True)  # the saved group it came from (a copy, so it survives a rename)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CountingSession(Base):
+    """Cameras counted together: a saved row in the project so the work can be continued later. Each camera has a role (IN door,
+    OUT door, or both) that decides which of its marks are identified as people, and an OUT person can be matched to an IN person
+    of any camera of the session."""
+    __tablename__ = "counting_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    nudges: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")  # {video id: seconds} by hand alignment of each camera
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class CountingSessionVideo(Base):
+    """A video belongs to at most one counting session (unique video_id), so "the session of this video" is never ambiguous."""
+    __tablename__ = "counting_session_videos"
+    session_id: Mapped[int] = mapped_column(ForeignKey("counting_sessions.id", ondelete="CASCADE"), primary_key=True)
+    video_id: Mapped[int] = mapped_column(ForeignKey("videos.id", ondelete="CASCADE"), primary_key=True, unique=True)
+    role: Mapped[str] = mapped_column(String(4), default="both", server_default="both")  # in | out | both
 
 
 class Video(Base):
@@ -198,6 +221,8 @@ class PersonCrop(Base):
     matched_crop_id: Mapped[int | None] = mapped_column(ForeignKey("person_crops.id", ondelete="SET NULL"), nullable=True)
     match_source: Mapped[str | None] = mapped_column(String(8), nullable=True)
     match_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # which suggestion was confirmed (1 = the computer's first)
+    # the real time of this moment (the video's recorded-at + time_s). Copied, like video_name, so stay times still work after the video is deleted.
+    clock_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

@@ -9,11 +9,26 @@ import LinesOverlay from "../lines/LinesOverlay";
 import RoiOverlay from "../lines/RoiOverlay";
 import { containRect } from "../../lib/contentRect";
 import type { VirtualLine } from "../../lib/lines";
+import { stageToNorm } from "../../lib/contentRect";
+import { IDENTITY } from "../../lib/viewport";
+import PersonOverlay, { type PersonBoxData } from "../PersonOverlay";
+import type { PersonCandidate } from "../../api";
+
+/** Choosing the person behind a mark on THIS camera (the counting page, when the mark belongs to this tile's door). */
+export interface TilePeople {
+  boxes: PersonBoxData[]; // saved people of this camera, followed by a box
+  review: { markId: number; candidates: PersonCandidate[] } | null;
+  note: string; busy: boolean; clicking: boolean;
+  mark?: { label: string; color: string; icon: string; time: string } | null;
+  progress?: string; hint?: string;
+  onChoose: (rank: number) => void; onNone: () => void; onClickPerson: () => void; onCancel: () => void; onSkip?: () => void;
+  onPick: (x: number, y: number) => void; // the click on the picture while "Click the person" is on
+}
 
 const NOOP = () => {};
 
 /** The picture of one tile with its virtual lines drawn over it (look only: lines are edited on the main video). */
-function TileVideo({ video: v, register, onTogglePlay, showRoi }: { video: Video; register: (el: HTMLVideoElement | null) => void; onTogglePlay: () => void; showRoi?: boolean }) {
+function TileVideo({ video: v, register, onTogglePlay, showRoi, people }: { video: Video; register: (el: HTMLVideoElement | null) => void; onTogglePlay: () => void; showRoi?: boolean; people?: TilePeople }) {
   const box = useRef<HTMLDivElement>(null);
   const el = useRef<HTMLVideoElement | null>(null);
   const [size, setSize] = useState({ w: 0, h: 0, vw: 0, vh: 0 });
@@ -30,10 +45,25 @@ function TileVideo({ video: v, register, onTogglePlay, showRoi }: { video: Video
   const lines = (v.lines ?? []) as VirtualLine[];
   return (
     <div className="cmp-stage" ref={box}>
-      <video ref={setRef} src={streamUrl(v.id)} preload="auto" playsInline muted onClick={onTogglePlay} onLoadedMetadata={measure} />
+      <video ref={setRef} src={streamUrl(v.id)} preload="auto" playsInline muted onLoadedMetadata={measure}
+        style={people?.clicking ? { cursor: "crosshair" } : undefined}
+        onClick={(e) => {
+          if (people?.clicking) { // "Click the person": where on the picture (not on the black bars)
+            const r = e.currentTarget.getBoundingClientRect();
+            const p = stageToNorm(e.clientX - r.left, e.clientY - r.top, containRect(size.w, size.h, size.vw, size.vh), IDENTITY);
+            if (p.inside) people.onPick(p.x, p.y);
+            return;
+          }
+          onTogglePlay();
+        }} />
       {size.vw > 0 && showRoi && v.roi && <RoiOverlay roi={v.roi} readOnly onChange={NOOP} box={containRect(size.w, size.h, size.vw, size.vh)} />}
       {size.vw > 0 && lines.length > 0 && (
         <LinesOverlay lines={lines} editing={false} selectedId={null} onSelect={NOOP} onChange={NOOP} box={containRect(size.w, size.h, size.vw, size.vh)} />
+      )}
+      {size.vw > 0 && people && (people.boxes.length > 0 || people.review) && (
+        <PersonOverlay box={containRect(size.w, size.h, size.vw, size.vh)} videoRef={el} people={people.boxes} review={people.review} note={people.note} mark={people.mark}
+          busy={people.busy} onChoose={people.onChoose} onNone={people.onNone} onClickPerson={people.onClickPerson} clicking={people.clicking} onCancel={people.onCancel}
+          progress={people.progress} hint={people.hint} onSkip={people.onSkip} />
       )}
     </div>
   );
@@ -56,10 +86,11 @@ interface Props {
   onRemove: () => void;
   onTogglePlay: () => void;
   timeOf: () => number; // the video time this tile shows now (for "Open to count")
+  people?: TilePeople; // person boxes and the review of this camera's marks
 }
 
 /** One video of the side-by-side view. */
-export default function CompareTile({ video: v, playable, register, nudge, audio, big, onNudge, onAudio, onFocus, focusTitle, noCount, showRoi, chip, onRemove, onTogglePlay, timeOf }: Props) {
+export default function CompareTile({ video: v, playable, register, nudge, audio, big, onNudge, onAudio, onFocus, focusTitle, noCount, showRoi, chip, onRemove, onTogglePlay, timeOf, people }: Props) {
   const label = v.camera_name ?? v.name;
   return (
     <figure className={`cmp-tile ${big ? "big" : ""}`} aria-label={`Video ${v.name}`}>
@@ -84,7 +115,7 @@ export default function CompareTile({ video: v, playable, register, nudge, audio
         <Button size="sm" variant="ghost" aria-label={`Remove ${label} from this view`} title="Take it out of this view" onClick={onRemove}>×</Button>
       </figcaption>
       {playable
-        ? <TileVideo video={v} register={register} onTogglePlay={onTogglePlay} showRoi={showRoi} />
+        ? <TileVideo video={v} register={register} onTogglePlay={onTogglePlay} showRoi={showRoi} people={people} />
         : <div className="cmp-na"><VideoUnavailable removedAt={v.video_removed_at} compact /><p className="small muted">{v.video_removed_at ? "The file was deleted." : `Not ready yet (${v.status}).`}</p></div>}
     </figure>
   );

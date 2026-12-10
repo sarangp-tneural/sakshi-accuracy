@@ -20,8 +20,11 @@ import { Button, EmptyState, LoadError, Spinner } from "./ui/bits";
 import { ConfirmDialog, Modal } from "./ui/Modal";
 import { useToast } from "./ui/Toast";
 import { RecordDialog, UploadDialog } from "./videos/AddVideoDialogs";
+import RecordedAtDialog from "./videos/RecordedAtDialog";
+import { checkFile } from "../lib/uploadCheck";
 import DropOverlay from "./videos/DropOverlay";
 import StatusChips from "./videos/StatusChips";
+import SessionRows from "./videos/SessionRows";
 import VideosToolbar from "./videos/VideosToolbar";
 import VideoTable from "./videos/VideoTable";
 
@@ -54,11 +57,12 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
     return () => clearInterval(t);
   }, [anyRecording]);
 
+  const [askTimes, setAskTimes] = useState<File[] | null>(null); // accepted files waiting for their recorded-at times
   const addFiles = useCallback((files: File[]) => {
-    const rejected = uploads.add(files);
-    rejected.forEach((m) => toast.error(new Error(m)));
-    if (files.length > rejected.length) setDialog(null);
-  }, [uploads, toast]);
+    const ok = files.filter((f) => { const bad = checkFile(f); if (bad) toast.error(new Error(bad)); return !bad; });
+    if (ok.length) { setDialog(null); setAskTimes(ok); }
+  }, [toast]);
+  const startUploads = useCallback((files: File[], times: (string | null)[]) => { uploads.add(files, times); setAskTimes(null); }, [uploads]);
 
   const startCamera = async (c: Camera, minutes: number) => {
     setStartingCam(c.id);
@@ -143,6 +147,8 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
           onPreview={setCamPreview} onEdit={(c) => setCamDialog({ camera: c })} onDelete={setCamDel} />
       )}
 
+      <SessionRows projectId={projectId} refreshKey={data} />
+
       {error && <LoadError message={error} onRetry={reloadLoud} />}
       {!data && !error && <div><Spinner /> Loading videos…</div>}
 
@@ -198,6 +204,7 @@ export default function VideosTab({ projectId, name }: { projectId: number; name
       )}
 
       <DropOverlay onFiles={addFiles} />
+      {askTimes && <RecordedAtDialog files={askTimes} onConfirm={(t) => startUploads(askTimes, t)} onCancel={() => setAskTimes(null)} />}
       {dialog === "upload" && <UploadDialog onFiles={addFiles} onClose={() => setDialog(null)} />}
       {dialog === "record" && <RecordDialog projectId={projectId} onStarted={() => { reloadLoud(); reloadCameras(); }} onClose={() => setDialog(null)} />}
       {groupEdit && cameras && <GroupDialog group={groupEdit} cameras={cameras} onSaved={reloadGroups} onClose={() => setGroupEdit(null)} />}

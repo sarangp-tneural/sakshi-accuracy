@@ -4,12 +4,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import and_, exists, func, not_, or_, select
 from sqlalchemy.orm import Session
 
-from .. import control, liveness, rtsp, storage, stills, worker
+from .. import control, liveness, person_store, rtsp, storage, stills, worker
 from ..orphans import settle_orphan
 from ..recording import start_recording
 from ..config import settings
@@ -17,7 +17,7 @@ from ..db import get_db
 from ..deps import current_user, get_project, get_video
 from ..models import Camera, Mark, RecordingGroup, Project, SakshiResult, User, Video, now
 from ..sql import sakshi_has_value
-from ..schemas import LinesIn, RoiIn, RtspIn, RtspPreviewIn, VideoFileRemovedOut, VideoListOut, VideoOut
+from ..schemas import LinesIn, RoiIn, RtspIn, RtspPreviewIn, VideoFileRemovedOut, VideoListOut, VideoOut, VideoPatch
 
 router = APIRouter(tags=["videos"])
 
@@ -169,12 +169,18 @@ def list_videos(
 
 
 @router.post("/projects/{project_id}/videos/upload", response_model=VideoOut, status_code=201)
-async def upload_video(project_id: int, file: UploadFile = File(...), db: Session = Depends(get_db),
-                       user: User = Depends(current_user)):
+async def upload_video(project_id: int, file: UploadFile = File(...), recorded_at: str | None = Form(None),
+                       db: Session = Depends(get_db), user: User = Depends(current_user)):
     get_project(db, user, project_id)
+    started = None
+    if recorded_at:  # when the footage really started (an ISO time with a zone); a bad value is refused before the big upload is read
+        try:
+            started = VideoPatch(started_at=datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))).started_at
+        except ValueError as e:
+            raise HTTPException(422, f"recorded_at: {e}") from None
     ext = storage.check_upload_name(file.filename or "")
     storage.ensure_disk_space(0)
-    v = Video(project_id=project_id, name=Path(file.filename).name[:255], source="upload", status="processing")
+    v = Video(project_id=project_id, name=Path(file.filename).name[:255], source="upload", status="processing", started_at=started)
     db.add(v)
     db.flush()
     try:
@@ -251,6 +257,19 @@ def convert_video(video_id: int, db: Session = Depends(get_db), user: User = Dep
 @router.get("/videos/{video_id}", response_model=VideoOut)
 def get_video_ep(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     return with_summary(db, [get_video(db, user, video_id)])[0]
+
+
+@router.patch("/videos/{video_id}", response_model=VideoOut)
+def patch_video(video_id: int, body: VideoPatch, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Set (or clear) when the video really started. The real time of every saved person picture of it follows."""
+    v = get_video(db, user, video_id)
+    if "started_at" in body.model_fields_set:
+        if v.source == "rtsp" and v.started_at is not None and body.started_at is None:
+            raise HTTPException(409, "A recording knows when it started; it cannot be cleared")
+        v.started_at = body.started_at
+        person_store.refresh_clock(db, v)
+    db.commit()
+    return with_summary(db, [v])[0]
 
 
 @router.put("/videos/{video_id}/lines", response_model=VideoOut)

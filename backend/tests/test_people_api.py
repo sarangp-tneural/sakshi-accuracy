@@ -379,3 +379,11 @@ def test_the_reviewer_can_click_the_person_themselves(client, auth, run_tasks):
     b = s["person"]["box"]
     assert len(crops_in_db()) == 1 and b[0] < 0.5 < b[2] and b[1] < 0.2 < b[3] and s["candidates"][0]["reason"] == "manual"
     assert client.put(f"/api/marks/{m['id']}/person/manual", json={"x": 2, "y": 0.2, "t": 3.0}, headers=auth).status_code == 422
+
+
+def test_a_saved_person_gets_its_real_time_from_the_videos_recorded_at(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    client.patch(f"/api/videos/{vid}", json={"started_at": "2026-12-01T07:55:00Z"}, headers=auth)
+    m = mk(client, auth, vid, 3.0, "Male IN").json()
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    assert s["state"] == "chosen" and s["person"]["clock_at"].startswith("2026-12-01T07:55:03")

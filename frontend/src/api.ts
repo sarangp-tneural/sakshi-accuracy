@@ -37,7 +37,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 const body = (b: unknown) => JSON.stringify(b);
 
 export interface Project {
-  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean; person_model: string | null;
+  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean; person_model: string | null; bounce_s: number;
   video_count: number; recording_count: number; connecting_count: number; processing_count: number; failed_count: number; camera_count: number;
   mark_total: number; mark_in: number; mark_out: number; compared_count: number; total_duration_s: number; last_activity_at: string | null;
 }
@@ -70,16 +70,33 @@ export interface PersonCandidate { rank: number; reason: "pin" | "crossing" | "n
 export interface PersonCrop {
   id: number; project_id: number; video_id: number | null; mark_id: number | null; video_name: string; time_s: number;
   direction: "in" | "out" | null; marking_label: string | null; box: number[]; track: number[][]; source: "auto" | "reviewer"; overridden: boolean; created_at: string;
-  matched_crop_id?: number | null; match_source?: "reviewer" | "none" | null;
+  matched_crop_id?: number | null; clock_at?: string | null; match_source?: "reviewer" | "none" | null;
 }
 export type PersonStateName = "none" | "running" | "failed" | "needs_choice" | "chosen";
 export interface PersonState { state: PersonStateName; confident: boolean | null; candidates: PersonCandidate[]; person: PersonCrop | null }
 /** How often the computer's first pick was right, from the pictures saved in a project. */
 export interface PersonStats { total: number; auto: number; confirmed: number; corrected: number; first_pick_right: number | null; matched?: number; match_first_right?: number | null }
+export interface Visit {
+  in_id: number; out_id: number; in_at: string; out_at: string; stay_s: number; bounced: boolean;
+  in_video_id: number | null; out_video_id: number | null; in_video_name: string; out_video_name: string;
+}
+export interface VisitsData {
+  visits: Visit[]; problems: { in_id: number; out_id: number; why: "no_clock" | "out_before_in" }[];
+  stats: { matched: number; average_s: number | null; median_s: number | null; shortest_s: number | null; longest_s: number | null; bounced: number;
+           bounce_rate: number | null; still_inside: number; out_no_in: number; out_unchecked: number };
+  bounce_s: number; started_at: string | null;
+}
 export interface VideoPeople { crops: PersonCrop[]; needs_choice: number[]; running: number[]; searched_empty?: number[]; reid?: boolean }
 /** Earlier IN people that look most like an OUT person, best first (the computer only suggests; a person confirms). */
-export interface ReidSuggestion { crop_id: number; score: number; time_s: number; taken_by: number | null }
+export interface ReidSuggestion { crop_id: number; score: number; time_s: number; taken_by: number | null; video_id?: number | null; video_name?: string; clock_at?: string | null }
 export interface ReidSuggestions { available: boolean; matched_crop_id: number | null; match_source: string | null; suggestions: ReidSuggestion[] }
+export type SessionRole = "in" | "out" | "both";
+export interface SessionVideo {
+  video_id: number; role: SessionRole; name: string; camera_name: string | null; status: string; started_at: string | null; duration_s: number | null;
+  video_removed_at: string | null; mark_in: number; mark_out: number;
+}
+/** Cameras counted together, saved in the project. nudges: {video id: seconds}, ids as text because they are JSON keys. */
+export interface CountingSession { id: number; project_id: number; name: string; nudges: Record<string, number>; created_at: string; updated_at: string; videos: SessionVideo[] }
 export type MarkFields = Pick<Mark, "time_s"> & { marking_type_id: number };
 export interface Camera {
   id: number; project_id: number; name: string; rtsp_url_masked: string; default_minutes: number; created_at: string;
@@ -147,14 +164,18 @@ export const api = {
   me: () => req<{ id: number; email: string }>("/auth/me"),
   login: (email: string, password: string) => req<{ token: string }>("/auth/login", { method: "POST", body: body({ email, password }) }),
   projects: () => req<Project[]>("/projects"),
-  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean; person_model?: string }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
+  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean; person_model?: string; bounce_s?: number }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
   deleteProject: (id: number) => req<void>(`/projects/${id}`, { method: "DELETE" }),
   createProject: (name: string) => req<Project>("/projects", { method: "POST", body: body({ name }) }),
   videos: (pid: number, params: URLSearchParams, signal?: AbortSignal) => req<VideoList>(`/projects/${pid}/videos?${params.toString()}`, { signal }),
   video: (id: number) => req<Video>(`/videos/${id}`),
-  upload: (pid: number, file: File) => {
+  /** When the video REALLY started (ISO with a zone), or null to clear it. */
+  setRecordedAt: (id: number, startedAt: string | null) => req<Video>(`/videos/${id}`, { method: "PATCH", body: body({ started_at: startedAt }) }),
+  videoVisits: (id: number) => req<VisitsData>(`/videos/${id}/visits`),
+  upload: (pid: number, file: File, recordedAt?: string | null) => {
     const fd = new FormData();
     fd.append("file", file);
+    if (recordedAt) fd.append("recorded_at", recordedAt);
     return req<Video>(`/projects/${pid}/videos/upload`, { method: "POST", body: fd });
   },
   rtsp: (pid: number, url: string, minutes: number) => req<Video>(`/projects/${pid}/videos/rtsp`, { method: "POST", body: body({ url, minutes }) }),
@@ -173,6 +194,12 @@ export const api = {
   deleteCamera: (id: number) => req<void>(`/cameras/${id}`, { method: "DELETE" }),
   recordCamera: (id: number, minutes?: number) => req<Video>(`/cameras/${id}/record`, { method: "POST", body: body(minutes === undefined ? {} : { minutes }) }),
   recordCameras: (pid: number, cameraIds: number[], minutes?: number, name?: string, area?: string | null, sameEvent?: boolean, cameraGroupId?: number) => req<{ id: number; videos: Video[] }>(`/projects/${pid}/recordings/start`, { method: "POST", body: body({ camera_ids: cameraIds, ...(minutes === undefined ? {} : { minutes }), ...(name ? { name } : {}), ...(area ? { area } : {}), ...(sameEvent ? { same_event: true } : {}), ...(cameraGroupId ? { camera_group_id: cameraGroupId } : {}) }) }),
+  openSession: (pid: number, videoIds: number[]) => req<CountingSession>(`/projects/${pid}/sessions`, { method: "POST", body: body({ video_ids: videoIds }) }),
+  sessions: (pid: number) => req<CountingSession[]>(`/projects/${pid}/sessions`),
+  videoSession: (vid: number) => req<CountingSession | null>(`/videos/${vid}/session`),
+  patchSession: (id: number, patch: { name?: string; roles?: Record<number, SessionRole>; nudges?: Record<number, number> }) => req<CountingSession>(`/sessions/${id}`, { method: "PATCH", body: body(patch) }),
+  deleteSession: (id: number) => req<void>(`/sessions/${id}`, { method: "DELETE" }),
+  sessionVisits: (id: number, videoId: number) => req<VisitsData>(`/sessions/${id}/visits?video_id=${videoId}`),
   recordingGroup: (groupId: number) => req<{ id: number; videos: Video[] }>(`/recording-groups/${groupId}`),
   stopGroup: (groupId: number) => req<{ id: number; videos: Video[] }>(`/recording-groups/${groupId}/stop`, { method: "POST" }),
   cameraGroups: (pid: number) => req<CameraGroup[]>(`/projects/${pid}/camera-groups`),
@@ -196,7 +223,7 @@ export const api = {
   deleteMark: (id: number) => req<void>(`/marks/${id}`, { method: "DELETE" }),
   importMarkings: (vid: number, mode: "append" | "replace", data: MarkingsFile) =>
     req<{ imported: number; skipped: number; created_types: string[]; people: number }>(`/videos/${vid}/marks/import`, { method: "POST", body: body({ mode, data }) }),
-  videoPeople: (vid: number) => req<VideoPeople>(`/videos/${vid}/people`),
+  videoPeople: (vid: number, session = false) => req<VideoPeople>(`/videos/${vid}/people${session ? "?scope=session" : ""}`),
   person: (markId: number) => req<PersonState>(`/marks/${markId}/person`),
   detectPerson: (markId: number) => req<PersonState>(`/marks/${markId}/person/detect`, { method: "POST" }),
   pickPersonAt: (markId: number, x: number, y: number, t: number) => req<PersonState>(`/marks/${markId}/person/manual`, { method: "PUT", body: body({ x, y, t }) }),
@@ -231,7 +258,7 @@ export const api = {
 };
 
 /** Upload with progress (fetch cannot report upload progress). Same endpoint and payload as api.upload. */
-export function uploadWithProgress(pid: number, file: File, onProgress: (pct: number) => void): { promise: Promise<Video>; cancel: () => void } {
+export function uploadWithProgress(pid: number, file: File, onProgress: (pct: number) => void, recordedAt?: string | null): { promise: Promise<Video>; cancel: () => void } {
   const xhr = new XMLHttpRequest();
   const promise = new Promise<Video>((resolve, reject) => {
     xhr.open("POST", `/api/projects/${pid}/videos/upload`);
@@ -251,6 +278,7 @@ export function uploadWithProgress(pid: number, file: File, onProgress: (pct: nu
     xhr.onabort = () => reject(new ApiError(0, "Upload cancelled"));
     const fd = new FormData();
     fd.append("file", file);
+    if (recordedAt) fd.append("recorded_at", recordedAt);
     xhr.send(fd);
   });
   return { promise, cancel: () => xhr.abort() };

@@ -6,7 +6,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from .. import key_registry as kr, person_store
+from .. import key_registry as kr, person_store, sessions
 from ..deps import current_user, get_mark, get_video
 from ..models import Mark, MarkingType, PersonCrop, Project, User, UserSettings
 from ..schemas import MarkIn, MarkOut, MarkPatch, MarkingsImportIn, MarkingsImportOut, PointIn
@@ -56,6 +56,8 @@ def _maybe_identify(db: Session, v, m: Mark) -> None:
             from .people import check_can_identify, start_identify
 
             check_can_identify(p, v)  # no line / video not ready: simply nothing to do
+            if not sessions.role_allows(sessions.role_of(db, v.id), m.direction):
+                return  # a counting session: this camera's role says this mark is not about someone this camera sees
             start_identify(m.id)
     except Exception as e:  # noqa: BLE001
         log.debug("not identifying the person for mark %s: %s", m.id, e)

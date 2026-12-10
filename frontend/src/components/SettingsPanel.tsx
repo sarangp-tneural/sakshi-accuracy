@@ -6,6 +6,7 @@ import { ACTIONS, keyLabel, labelOf, rebind, swap } from "../keys/registry";
 import { capture } from "../keys/capture";
 import { Button, Keycap } from "./ui/bits";
 import { ConfirmDialog } from "./ui/Modal";
+import { bounceError, joinBounce, splitBounce } from "../lib/visits";
 import { useToast } from "./ui/Toast";
 
 function setCapture(on: boolean) { capture.active = on; window.dispatchEvent(new Event("sv-capture")); }
@@ -24,6 +25,8 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
   const [stillMoments, setStillMoments] = useState<boolean | null>(null); // null while loading
   const [keepFormat, setKeepFormat] = useState<boolean | null>(null); // null while loading
   const [identifyPeople, setIdentifyPeople] = useState<boolean | null>(null); // null while loading
+  const [bounce, setBounce] = useState<{ min: string; sec: string }>({ min: "2", sec: "0" }); // the project's bounce time, as typed
+  const [bounceSaved, setBounceSaved] = useState(120);
   const [personModel, setPersonModel] = useState<string>(""); // "" = the server's default
   const [models, setModels] = useState<{ models: { name: string; available: boolean }[]; default: string } | null>(null);
   useEffect(() => {
@@ -36,6 +39,8 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
       setKeepFormat(p?.keep_format ?? true);
       setIdentifyPeople(p?.identify_people ?? false);
       setPersonModel(p?.person_model ?? "");
+      const b = splitBounce(p?.bounce_s ?? 120);
+      setBounce({ min: String(b.min), sec: String(b.sec) }); setBounceSaved(p?.bounce_s ?? 120);
     }, () => {});
     api.personModels().then((m) => { if (alive) setModels(m); }, () => {});
     return () => { alive = false; };
@@ -53,6 +58,13 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
     setIdentifyPeople(on);
     api.updateProject(projectId, { identify_people: on }).then(() => { onIdentifyPeopleChange?.(on); toast.success(on ? "Identify people turned on" : "Identify people turned off"); })
       .catch((e) => { setIdentifyPeople(prev); toast.error(e); });
+  };
+  const bounceTotal = joinBounce(Number(bounce.min || 0), Number(bounce.sec || 0));
+  const bounceProblem = bounceError(bounceTotal);
+  const saveBounce = () => {
+    if (projectId === undefined || bounceProblem || bounceTotal === bounceSaved) return;
+    api.updateProject(projectId, { bounce_s: bounceTotal }).then(() => { setBounceSaved(bounceTotal); toast.success("Bounce time saved"); })
+      .catch((e) => { const b = splitBounce(bounceSaved); setBounce({ min: String(b.min), sec: String(b.sec) }); toast.error(e); });
   };
   const choosePersonModel = (name: string) => {
     if (projectId === undefined || name === personModel) return;
@@ -136,6 +148,19 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
             </select>
             <span className="hint">Bigger models (s, m) find far-away and partly hidden people better but take longer for each mark. A model marked "not installed" needs its file on the server (docs/DEPLOY.md).</span>
           </div>
+        </section>
+      )}
+      {projectId !== undefined && (
+        <section className="stack">
+          <h3 id="bounce-h">Visits and bounce</h3>
+          <div className="row" role="group" aria-labelledby="bounce-h">
+            <label htmlFor="bounce-min">A visit shorter than</label>
+            <input id="bounce-min" type="number" min={0} max={1440} style={{ width: 70 }} value={bounce.min} onChange={(e) => setBounce((b) => ({ ...b, min: e.target.value }))} onBlur={saveBounce} onKeyDown={(e) => { if (e.key === "Enter") saveBounce(); }} aria-invalid={!!bounceProblem} /> min
+            <input id="bounce-sec" aria-label="seconds" type="number" min={0} max={59} style={{ width: 70 }} value={bounce.sec} onChange={(e) => setBounce((b) => ({ ...b, sec: e.target.value }))} onBlur={saveBounce} onKeyDown={(e) => { if (e.key === "Enter") saveBounce(); }} aria-invalid={!!bounceProblem} /> s
+            <span>is a bounce</span>
+          </div>
+          {bounceProblem && <span className="hint" role="alert" style={{ color: "var(--danger)" }}>{bounceProblem}</span>}
+          <span className="hint">Every shop is different: set how short a stay has to be to count as someone who came in and left straight away. The bounce rate is the share of matched visits (an OUT person matched to their IN person) shorter than this. Changing it updates every number at once.</span>
         </section>
       )}
       <section className="stack">

@@ -89,13 +89,17 @@ ALREADY_MATCHED_PENALTY = 0.1  # one person goes in once: an IN already claimed 
 
 
 def rank_ins(out_feat: bytes, out_time: float, ins: list[dict], colour_weight: float, n: int = 3) -> list[dict]:
-    """ins: dicts with id, time_s, feat (bytes or None), taken (the OUT that already claimed it, or None).
+    """ins: dicts with id, time_s, feat (bytes or None), taken (the OUT that already claimed it, or None), and optionally `at`: the
+    moment to compare with `out_time` when it is not time_s (real time, for pictures of different cameras).
     Only IN people seen BEFORE the OUT can be them. Returns the best n as {id, score, time_s, taken}, best first."""
     scored = []
     for c in ins:
-        if c["feat"] is None or c["time_s"] >= out_time:
+        when = c.get("at", c["time_s"])
+        if c["feat"] is None or when >= out_time:
             continue
         s = similarity(out_feat, c["feat"], colour_weight) - (ALREADY_MATCHED_PENALTY if c["taken"] else 0.0)
-        scored.append({"id": c["id"], "score": round(s, 4), "time_s": c["time_s"], "taken": c["taken"]})
-    scored.sort(key=lambda r: (-r["score"], -r["time_s"]))  # a tie: the more recent IN
+        scored.append({"id": c["id"], "score": round(s, 4), "time_s": c["time_s"], "taken": c["taken"], "_when": when})
+    scored.sort(key=lambda r: (-r["score"], -r["_when"]))  # a tie: the more recent IN
+    for r in scored:
+        del r["_when"]
     return scored[:n]

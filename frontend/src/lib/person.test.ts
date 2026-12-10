@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchProgress, boxAt, candidateColor, detailsOf, groupPeople, hitCandidate, nextInSession, nextToReview, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress, statsLine } from "./person";
+import { batchProgress, boxAt, candidateColor, detailsOf, groupPeople, hitCandidate, nextInSession, nextToReview, ownerOf, personNote, pollNeeded, reviewKeyAction, reviewList, sessionProgress, statsLine } from "./person";
 
 const track = [[1.0, 0.1, 0.1, 0.2, 0.3], [2.0, 0.3, 0.1, 0.4, 0.3], [3.0, 0.3, 0.5, 0.4, 0.7]];
 
@@ -147,3 +147,23 @@ describe("people timeline", () => {
   });
 });
 
+
+describe("ownerOf", () => {
+  const cams = [
+    { videoId: 1, role: "out" as const, marks: [{ id: 10, time_s: 5, direction: "out" }, { id: 11, time_s: 9, direction: "in" }] },
+    { videoId: 2, role: "in" as const, marks: [{ id: 20, time_s: 9.3, direction: "in" }, { id: 21, time_s: 5, direction: "out" }] },
+  ];
+  const off = { 1: 0, 2: 0 };
+  it("is the row itself when its camera watches that door", () => expect(ownerOf({ id: 10, time_s: 5, direction: "out" }, 1, cams, off)).toBe(10));
+  it("is the other camera's mark at that moment when it does not", () => expect(ownerOf({ id: 11, time_s: 9, direction: "in" }, 1, cams, off)).toBe(20));
+  it("works the same from the other camera", () => expect(ownerOf({ id: 21, time_s: 5, direction: "out" }, 2, cams, off)).toBe(10));
+  it("uses the cameras' alignment", () => expect(ownerOf({ id: 11, time_s: 9, direction: "in" }, 1, cams, { 1: 0, 2: -10 })).toBeNull()); // that mark would be 19.3 s on camera 1
+  it("is null when nothing is near, or the mark has no direction", () => {
+    expect(ownerOf({ id: 11, time_s: 50, direction: "in" }, 1, cams, off)).toBeNull();
+    expect(ownerOf({ id: 12, time_s: 9, direction: null }, 1, cams, off)).toBeNull();
+  });
+  it("is the row itself for a camera that watches both doors, or a single camera", () => {
+    expect(ownerOf({ id: 11, time_s: 9, direction: "in" }, 1, [{ ...cams[0], role: "both" }, cams[1]], off)).toBe(11);
+    expect(ownerOf({ id: 5, time_s: 1, direction: "in" }, 7, [], {})).toBe(5);
+  });
+});
