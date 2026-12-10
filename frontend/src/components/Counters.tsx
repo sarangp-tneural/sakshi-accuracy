@@ -22,10 +22,10 @@ const Counters = forwardRef<CountersHandle, { counts: CountValues }>(function Co
   );
   return (
     <div className="counters" role="group" aria-label="Live counts">
-      {box("in", "c-in big", <><span aria-hidden>▲</span> IN</>, counts.in)}
-      {box("out", "c-out big", <><span aria-hidden>▼</span> OUT</>, counts.out)}
+      {box("in", "c-in c-sum", <><span aria-hidden>▲</span> IN</>, counts.in)}
+      {box("out", "c-out c-sum", <><span aria-hidden>▼</span> OUT</>, counts.out)}
+      {box("total", "c-total c-sum", <><span aria-hidden>Σ</span> Total</>, counts.total)}
       {counts.types.map(({ type, n }) => box("t:" + type.id, "c-type", <><span aria-hidden>{directionIcon(type.direction)}</span> {type.label}</>, n, typeColor(type)))}
-      {box("total", "c-total", <><span aria-hidden>Σ</span> Total</>, counts.total)}
     </div>
   );
 });
