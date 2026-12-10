@@ -32,6 +32,7 @@ export default function CameraCard({ camera: c, now, starting, selected, onSelec
           <input type="checkbox" checked={!!selected} onChange={(e) => onSelect(e.target.checked)} aria-label={`Select ${c.name} to record together`} />
         )}
         <h3 title={c.name}>{c.name}</h3>
+        {c.door && c.door !== "both" && <span className={`role role-${c.door}`} title="Which door this camera watches"><span className="role-name">{c.door === "in" ? "IN door" : "OUT door"}</span></span>}
         <RowMenu label={`More actions for camera ${c.name}`} items={[
           { label: "Preview…", onSelect: onPreview },
           { label: "Edit…", onSelect: onEdit },

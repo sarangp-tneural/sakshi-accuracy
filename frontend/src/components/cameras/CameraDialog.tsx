@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { api, cameraPreview, rtspPreview, type Camera, type Roi } from "../../api";
+import { api, cameraPreview, rtspPreview, type Camera, type Roi, type SessionRole } from "../../api";
+import { ROLE_LABEL } from "../SessionRoles";
 import type { VirtualLine } from "../../lib/lines";
 import { MAX_NAME, QUICK_MINUTES, validateCamera } from "../../lib/cameras";
 import { MAX_MINUTES, validateRtsp } from "../../lib/rtsp";
@@ -14,6 +15,7 @@ export default function CameraDialog({ projectId, camera, onSaved, onClose }: { 
   const [name, setName] = useState(camera?.name ?? "");
   const [url, setUrl] = useState("");
   const [changeLink, setChangeLink] = useState(!editing);
+  const [door, setDoor] = useState<SessionRole>(camera?.door ?? "both");
   const [minutesText, setMinutesText] = useState(String(camera?.default_minutes ?? 30));
   const minutes = minutesText.trim() === "" ? NaN : Number(minutesText);
   const [lines, setLines] = useState<VirtualLine[]>(camera?.lines ?? []);
@@ -34,11 +36,11 @@ export default function CameraDialog({ projectId, camera, onSaved, onClose }: { 
     setBusy(true);
     try {
       if (camera) {
-        await api.updateCamera(camera.id, { name: name.trim(), default_minutes: minutes, ...(changeLink && url.trim() ? { url: url.trim() } : {}) });
+        await api.updateCamera(camera.id, { name: name.trim(), default_minutes: minutes, door, ...(changeLink && url.trim() ? { url: url.trim() } : {}) });
         if (JSON.stringify(lines) !== JSON.stringify(camera.lines ?? [])) await api.putCameraLines(camera.id, lines);
         if (JSON.stringify(roi) !== JSON.stringify(camera.roi ?? null)) await api.putCameraRoi(camera.id, roi);
       } else {
-        const created = await api.createCamera(projectId, { name: name.trim(), url: url.trim(), default_minutes: minutes });
+        const created = await api.createCamera(projectId, { name: name.trim(), url: url.trim(), default_minutes: minutes, door });
         if (lines.length) await api.putCameraLines(created.id, lines);
         if (roi) await api.putCameraRoi(created.id, roi);
       }
@@ -55,6 +57,12 @@ export default function CameraDialog({ projectId, camera, onSaved, onClose }: { 
       <form className="stack" onSubmit={submit} noValidate>
         <Field label="Name" htmlFor="cam-name" error={nameErr || (touched ? errs.name : null)} hint="For example Entrance or Billing counter.">
           <input id="cam-name" type="text" maxLength={MAX_NAME} autoComplete="off" value={name} aria-invalid={!!(nameErr || (touched && errs.name))} onChange={(e) => setName(e.target.value)} autoFocus />
+        </Field>
+
+        <Field label="Which door does it watch?" htmlFor="cam-door" hint="Used when you count cameras together: people are looked for on the camera of their door. A counting session you already have keeps its own setting.">
+          <select id="cam-door" value={door} onChange={(e) => setDoor(e.target.value as SessionRole)}>
+            {(Object.keys(ROLE_LABEL) as SessionRole[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
         </Field>
 
         {usingSaved ? (

@@ -184,12 +184,14 @@ class CameraIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     url: str = Field(max_length=2000)
     default_minutes: int = 30
+    door: Literal["in", "out", "both"] = "both"  # which door it watches; the starting role in a counting session
 
 
 class CameraPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     url: str | None = Field(default=None, max_length=2000)  # leave out to keep the saved link
     default_minutes: int | None = None
+    door: Literal["in", "out", "both"] | None = None
 
 
 class CameraOut(BaseModel):
@@ -199,6 +201,7 @@ class CameraOut(BaseModel):
     rtsp_url_masked: str  # the real link is never returned
     default_minutes: int
     created_at: datetime
+    door: Literal["in", "out", "both"] = "both"
     lines: list[VirtualLine] = []
     roi: Roi | None = None
     last_recorded_at: datetime | None = None

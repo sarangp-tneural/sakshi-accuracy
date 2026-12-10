@@ -49,7 +49,7 @@ def _saved_link(c: Camera) -> str:
 
 def _out(db: Session, cams: list[Camera]) -> list[CameraOut]:
     outs = [CameraOut(id=c.id, project_id=c.project_id, name=c.name, rtsp_url_masked=c.rtsp_url_masked,
-                      default_minutes=c.default_minutes, created_at=c.created_at, lines=c.lines or [], roi=c.roi) for c in cams]
+                      default_minutes=c.default_minutes, created_at=c.created_at, lines=c.lines or [], roi=c.roi, door=c.door or "both") for c in cams]
     if not outs:
         return outs
     by_id = {o.id: o for o in outs}
@@ -85,7 +85,7 @@ def create_camera(project_id: int, body: CameraIn, db: Session = Depends(get_db)
     if _name_taken(db, project_id, name):
         raise HTTPException(409, "A camera with this name already exists in the project")
     c = Camera(project_id=project_id, name=name, rtsp_url_enc=rtsp.encrypt_url(url), rtsp_url_masked=rtsp.mask_url(url),
-               default_minutes=body.default_minutes)
+               default_minutes=body.default_minutes, door=body.door)
     db.add(c)
     try:
         db.commit()
@@ -109,6 +109,8 @@ def patch_camera(camera_id: int, body: CameraPatch, db: Session = Depends(get_db
         c.rtsp_url_enc, c.rtsp_url_masked = rtsp.encrypt_url(url), rtsp.mask_url(url)
     if body.default_minutes is not None:
         c.default_minutes = body.default_minutes
+    if body.door is not None:
+        c.door = body.door
     try:
         db.commit()
     except IntegrityError:

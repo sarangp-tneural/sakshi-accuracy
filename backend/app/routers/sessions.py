@@ -61,7 +61,7 @@ def open_session(project_id: int, body: SessionIn, db: Session = Depends(get_db)
         have = set(sess.session_video_ids(db, s.id))
         for v in vids:
             if v.id not in have:
-                db.add(CountingSessionVideo(session_id=s.id, video_id=v.id, role="both"))
+                db.add(CountingSessionVideo(session_id=s.id, video_id=v.id, role=sess.default_role(db, v.id)))
         db.commit()
         return _out(db, [s])[0]
     n = db.scalar(select(func.count()).select_from(CountingSession).where(CountingSession.project_id == project_id)) or 0
@@ -69,7 +69,7 @@ def open_session(project_id: int, body: SessionIn, db: Session = Depends(get_db)
     db.add(s)
     db.flush()
     for v in vids:
-        db.add(CountingSessionVideo(session_id=s.id, video_id=v.id, role="both"))
+        db.add(CountingSessionVideo(session_id=s.id, video_id=v.id, role=sess.default_role(db, v.id)))
     db.commit()
     return _out(db, [s])[0]
 

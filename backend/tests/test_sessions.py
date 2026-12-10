@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from app import sessions as sess
 from app.db import SessionLocal
-from app.models import PersonCrop, Video
+from app.models import Camera, PersonCrop, Video
 from tests.test_people_api import LINE, crops_in_db, run_tasks, setup  # noqa: F401  (run_tasks is a fixture)
 from tests.test_reid import GREEN_BLACK, RED_BLUE, YELLOW_WHITE, crop, reid_on  # noqa: F401
 from tests.test_marks_api import mk
@@ -74,6 +74,30 @@ def test_role_decides_which_marks_are_identified():
     assert sess.role_allows(None, "in") and sess.role_allows("both", "out") and sess.role_allows("both", None)
     assert sess.role_allows("in", "in") and not sess.role_allows("in", "out") and not sess.role_allows("in", None)
     assert sess.role_allows("out", "out") and not sess.role_allows("out", "in")
+
+
+def test_a_session_starts_with_the_door_of_each_camera(client, auth):
+    pid, a, b = two_videos(client, auth)
+    with SessionLocal() as db:
+        cams = [Camera(project_id=pid, name="Entrance", rtsp_url_enc="x", rtsp_url_masked="x", door="in"),
+                Camera(project_id=pid, name="Exit", rtsp_url_enc="x", rtsp_url_masked="x", door="out")]
+        db.add_all(cams)
+        db.flush()
+        db.get(Video, a).camera_id, db.get(Video, b).camera_id = cams[0].id, cams[1].id
+        db.commit()
+        exit_id = cams[1].id
+    s = open_session(client, auth, pid, [a, b]).json()
+    assert {v["video_id"]: v["role"] for v in s["videos"]} == {a: "in", b: "out"}
+    with SessionLocal() as db:
+        db.get(Camera, exit_id).door = "in"  # changing the camera later does not rewrite a saved session
+        db.commit()
+    again = open_session(client, auth, pid, [a, b]).json()
+    assert {v["video_id"]: v["role"] for v in again["videos"]} == {a: "in", b: "out"}
+
+
+def test_an_upload_without_a_camera_starts_as_both(client, auth):
+    pid, a, b = two_videos(client, auth)
+    assert {v["role"] for v in open_session(client, auth, pid, [a, b]).json()["videos"]} == {"both"}
 
 
 def test_a_mark_on_the_wrong_camera_is_not_identified_but_a_single_camera_is_unchanged(client, auth, run_tasks):

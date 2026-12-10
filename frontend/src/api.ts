@@ -100,6 +100,7 @@ export interface CountingSession { id: number; project_id: number; name: string;
 export type MarkFields = Pick<Mark, "time_s"> & { marking_type_id: number };
 export interface Camera {
   id: number; project_id: number; name: string; rtsp_url_masked: string; default_minutes: number; created_at: string;
+  door?: SessionRole; // which door it watches: the starting role of its videos in a counting session
   lines: VirtualLine[];
   roi?: Roi | null;
   last_recorded_at: string | null; recording_video_id: number | null; recording_status: "connecting" | "recording" | null; recording_note: string | null; recording_started_at: string | null; recording_created_at: string | null; recording_minutes: number | null; recording_group_id: number | null;
@@ -180,8 +181,8 @@ export const api = {
   },
   rtsp: (pid: number, url: string, minutes: number) => req<Video>(`/projects/${pid}/videos/rtsp`, { method: "POST", body: body({ url, minutes }) }),
   cameras: (pid: number) => req<Camera[]>(`/projects/${pid}/cameras`),
-  createCamera: (pid: number, c: { name: string; url: string; default_minutes: number }) => req<Camera>(`/projects/${pid}/cameras`, { method: "POST", body: body(c) }),
-  updateCamera: (id: number, c: { name?: string; url?: string; default_minutes?: number }) => req<Camera>(`/cameras/${id}`, { method: "PATCH", body: body(c) }),
+  createCamera: (pid: number, c: { name: string; url: string; default_minutes: number; door?: SessionRole }) => req<Camera>(`/projects/${pid}/cameras`, { method: "POST", body: body(c) }),
+  updateCamera: (id: number, c: { name?: string; url?: string; default_minutes?: number; door?: SessionRole }) => req<Camera>(`/cameras/${id}`, { method: "PATCH", body: body(c) }),
   putCameraLines: (id: number, lines: VirtualLine[]) => req<Camera>(`/cameras/${id}/lines`, { method: "PUT", body: body({ lines }) }),
   /** The still-moment index; null while the server is still working on it (202). */
   /** Where the "find still moments" job is; the moments themselves come with state "ready". */

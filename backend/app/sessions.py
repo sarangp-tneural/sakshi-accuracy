@@ -5,7 +5,7 @@ Role of a camera in a session: "in" (an entrance: only IN marks are about people
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .models import CountingSession, CountingSessionVideo, Video
+from .models import Camera, CountingSession, CountingSessionVideo, Video
 
 ROLES = ("in", "out", "both")
 
@@ -20,6 +20,12 @@ def session_of(db: Session, video_id: int | None) -> CountingSession | None:
 def role_of(db: Session, video_id: int) -> str | None:
     """The camera's role in its session, None when the video is in no session."""
     return db.scalar(select(CountingSessionVideo.role).where(CountingSessionVideo.video_id == video_id))
+
+
+def default_role(db: Session, video_id: int) -> str:
+    """The role a video starts with in a new counting session: the door of the camera that recorded it, else both."""
+    door = db.scalar(select(Camera.door).join(Video, Video.camera_id == Camera.id).where(Video.id == video_id))
+    return door or "both"
 
 
 def role_allows(role: str | None, direction: str | None) -> bool:

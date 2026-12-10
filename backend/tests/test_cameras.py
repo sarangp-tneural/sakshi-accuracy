@@ -432,3 +432,14 @@ def test_saved_group_reports_its_last_run(client, auth, pid, queued):
         db.commit()
     run = client.get(f"/api/projects/{pid}/camera-groups", headers=auth).json()[0]["last_run"]
     assert run["video_ids"] == sorted(v["id"] for v in r["videos"])
+
+
+def test_a_camera_remembers_which_door_it_watches(client, auth, pid):
+    r = client.post(f"/api/projects/{pid}/cameras", json={"name": "Door", "url": URL, "door": "out"}, headers=auth)
+    assert r.status_code == 201 and r.json()["door"] == "out"
+    assert make(client, auth, pid, "Other", URL2).json()["door"] == "both"  # not said: IN and OUT, as before
+    cid = r.json()["id"]
+    assert client.patch(f"/api/cameras/{cid}", json={"door": "in"}, headers=auth).json()["door"] == "in"
+    assert client.patch(f"/api/cameras/{cid}", json={"name": "Door 2"}, headers=auth).json()["door"] == "in"  # other edits keep it
+    assert client.patch(f"/api/cameras/{cid}", json={"door": "sideways"}, headers=auth).status_code == 422
+    assert client.get(f"/api/projects/{pid}/cameras", headers=auth).json()[0]["door"] in ("in", "both")

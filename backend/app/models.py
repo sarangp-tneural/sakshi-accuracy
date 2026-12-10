@@ -73,6 +73,8 @@ class Camera(Base):
     lines: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
     # focus area {x, y, w, h} (normalised 0..1) used to ignore changes elsewhere when skipping still moments; null = whole frame
     roi: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # which door this camera watches (in | out | both): the starting role of its videos in a counting session
+    door: Mapped[str] = mapped_column(String(4), default="both", server_default="both")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
