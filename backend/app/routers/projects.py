@@ -94,6 +94,8 @@ def patch_project(project_id: int, body: ProjectPatch, db: Session = Depends(get
         p.keep_format = body.keep_format
     if body.identify_people is not None:
         p.identify_people = body.identify_people
+    if body.person_model is not None:
+        p.person_model = body.person_model or None
     db.commit()
     return with_summary(db, [p])[0]
 

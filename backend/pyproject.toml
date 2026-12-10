@@ -20,6 +20,7 @@ dependencies = [
   "numpy>=1.26",
   "onnxruntime>=1.32.0",
   "opencv-python-headless>=5.1.0.95",
+  "scipy>=1.18.1",
 ]
 
 [dependency-groups]

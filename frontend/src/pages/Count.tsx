@@ -103,6 +103,8 @@ export default function Count() {
   const [whoFor, setWhoFor] = useState<number | null>(null); // the mark whose person is being chosen
   const [whoState, setWhoState] = useState<PersonState | null>(null);
   const [whoBusy, setWhoBusy] = useState(false);
+  const [whoClick, setWhoClick] = useState(false); // waiting for the reviewer to click the person on the video
+  const manualFor = useRef<number | null>(null); // a click was sent for this mark and its result is awaited
   const [session, setSession] = useState<ReviewSession | null>(null);
   const sessionRef = useRef<ReviewSession | null>(null); sessionRef.current = session;
   const [batchTotal, setBatchTotal] = useState<number | null>(null); // "Identify all": how many marks were queued, while it runs
@@ -498,6 +500,7 @@ export default function Count() {
     const t = window.setTimeout(() => api.person(whoFor).then((s) => { if (alive) { setWhoState(s); if (s.state !== "running") setPeopleKey((k) => k + 1); } }, () => {}), 1200);
     return () => { alive = false; window.clearTimeout(t); };
   }, [whoFor, whoState]);
+  useEffect(() => { setWhoClick(false); }, [whoFor]);
   const marksRef = useRef(marks); marksRef.current = marks;
   const needRef = useRef(needSet); needRef.current = needSet;
   const endReview = useCallback(() => { setWhoFor(null); setSession(null); setTimeout(focusStage, 0); }, [focusStage]);
@@ -526,6 +529,19 @@ export default function Count() {
     api.choosePerson(mid, rank).then(() => { if (!sessionRef.current) toast.success("Person saved"); setPeopleKey((k) => k + 1); advance(mid, "chosen"); })
       .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
   }, [whoFor, whoBusy, toast, focusStage, advance]);
+  const clickPerson = useCallback((x: number, y: number) => {
+    if (whoFor === null || whoBusy) return;
+    const mid = whoFor, t = vref.current?.currentTime ?? marksRef.current.find((m) => m.id === mid)?.time_s ?? 0;
+    setWhoClick(false); setWhoBusy(true);
+    api.pickPersonAt(mid, x, y, t).then(() => { manualFor.current = mid; setWhoState({ state: "running", confident: null, candidates: [], person: null }); })
+      .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
+  }, [whoFor, whoBusy, toast, focusStage]);
+  useEffect(() => { // the clicked person was saved (or could not be): carry on like after any other choice
+    const mid = manualFor.current;
+    if (mid === null || mid !== whoFor || !whoState) return;
+    if (whoState.state === "chosen") { manualFor.current = null; if (!sessionRef.current) toast.success("Person saved"); setPeopleKey((k) => k + 1); advance(mid, "chosen"); }
+    else if (whoState.state === "failed") { manualFor.current = null; toast.error("Could not save the person you clicked"); }
+  }, [whoState, whoFor, toast, advance]);
   const nonePerson = useCallback(() => {
     if (whoFor === null || whoBusy) return;
     const mid = whoFor, had = cropByMark.has(mid);
@@ -538,17 +554,17 @@ export default function Count() {
     if (whoFor === null) return;
     const ranks = (whoState?.candidates ?? []).map((c) => c.rank);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { endReview(); return; }
+      if (e.key === "Escape") { if (whoClick) setWhoClick(false); else endReview(); return; }
       if (isTypingTarget(e.target)) return;
       const a = reviewKeyAction(e, ranks, sessionRef.current !== null);
       if (!a) return;
       e.preventDefault(); e.stopPropagation();
       if (e.repeat || whoState?.state === "running") return; // a held key must not choose again; wait until it has found the people
-      if (a.type === "pick") choosePersonRank(a.rank); else if (a.type === "none") nonePerson(); else skipPerson();
+      if (a.type === "pick") choosePersonRank(a.rank); else if (a.type === "none") nonePerson(); else if (a.type === "click") setWhoClick((c) => !c); else skipPerson();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [whoFor, whoState, choosePersonRank, nonePerson, skipPerson, endReview]);
+  }, [whoFor, whoState, whoClick, choosePersonRank, nonePerson, skipPerson, endReview]);
   const startSession = useCallback(() => {
     const todo = marksRef.current.filter((m) => m.id > 0 && needRef.current.has(m.id));
     const first = nextInSession(todo, vref.current?.currentTime ?? -1); // from where the video is, wrapping round
@@ -632,7 +648,7 @@ export default function Count() {
                   <span aria-hidden>🟩</span><span className="tl-label"> Boxes</span></Button>}
                 {(identifyOn || people.crops.length > 0) && <Button size="sm" variant="ghost" title="Saved pictures of the people behind the marks" onClick={() => setShowPeople(true)}>
                   <span aria-hidden>👤</span><span className="tl-label"> People ({people.crops.length})</span></Button>}
-                {!noVideo && identifyOn && (reviewIds.length > 0 || session) && <Button size="sm" title="The computer was not sure who these marks were about: go through them one after another (keys 1-3 choose, 0 none of these, S skip)"
+                {!noVideo && identifyOn && (reviewIds.length > 0 || session) && <Button size="sm" title="The computer was not sure who these marks were about: go through them one after another (keys 1-3 choose, C click the person, 0 none of these, S skip)"
                   onClick={() => (session ? endReview() : startSession())}>
                   <span aria-hidden>👤</span> {session ? `Reviewing ${reviewProgress.index} of ${reviewProgress.total} · stop` : `${reviewIds.length} to review`}</Button>}
                 {!noVideo && stillMomentsOn && stillsState === "ready" && <Button size="sm" variant="ghost" aria-pressed={skipStills}
@@ -677,15 +693,15 @@ export default function Count() {
             </div>
           )}
           <VideoViewport ref={viewport} videoRef={vref} stageRef={stage} src={streamUrl(id)} fps={video.fps}
-            points={pointMarks} selectedId={selectedId} showPoints={showPoints} muted={muted} pickMode={pickFor !== null}
+            points={pointMarks} selectedId={selectedId} showPoints={showPoints} muted={muted} pickMode={pickFor !== null || whoClick}
             roi={roi} editRoi={editRoi && stillMomentsOn && pickFor === null} onRoiChange={changeRoi}
             lines={lines} editLines={editLines && pickFor === null} selectedLineId={selectedLineId} onSelectLine={setSelectedLineId} onLinesChange={changeLines}
-            onPick={placePoint} onToggle={togglePlay}
+            onPick={whoClick ? clickPerson : placePoint} onToggle={togglePlay}
             people={personBoxes} review={whoFor === null ? null : { markId: whoFor, candidates: whoState?.candidates ?? [] }}
-            reviewNote={whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…"}
-            reviewBusy={whoBusy} onChoosePerson={choosePersonRank} onNonePerson={nonePerson} onCancelReview={endReview}
+            reviewNote={whoClick ? "Click where the person is on the video." : whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…"}
+            reviewBusy={whoBusy} onChoosePerson={choosePersonRank} onNonePerson={nonePerson} onClickPerson={() => setWhoClick((c) => !c)} clickingPerson={whoClick} onCancelReview={endReview}
             reviewProgress={session ? `Mark ${reviewProgress.index} of ${reviewProgress.total}` : undefined}
-            reviewHint={session ? "Keys: 1-3 choose · 0 none of these · S skip · Esc stop" : "Keys: 1-3 choose · 0 none of these · Esc cancel"}
+            reviewHint={session ? "Keys: 1-3 choose · C click the person · 0 none of these · S skip · Esc stop" : "Keys: 1-3 choose · C click the person · 0 none of these · Esc cancel"}
             onSkipPerson={session ? skipPerson : undefined}
             onLoadedMetadata={(v) => { if (v.duration) setDuration(v.duration); if (startAt > 0 && !jumped.current) { jumped.current = true; v.currentTime = Math.min(startAt, v.duration || startAt); } }}
             onPlay={() => setPlaying(true)} onPause={() => { stopAt.current = null; setPlaying(false); }}>

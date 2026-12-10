@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
 
 class LoginIn(BaseModel):
@@ -21,6 +21,15 @@ class ProjectPatch(BaseModel):
     still_moments: bool | None = None
     keep_format: bool | None = None
     identify_people: bool | None = None
+    person_model: str | None = None  # one of vision/catalog.py CHOICES, or "" to go back to the server's default
+
+    @field_validator("person_model")
+    @classmethod
+    def _known_model(cls, v: str | None) -> str | None:
+        from .vision.catalog import CHOICES
+        if v not in (None, "") and v not in CHOICES:
+            raise ValueError(f"person_model must be one of {', '.join(CHOICES)}")
+        return v
 
 
 class ProjectOut(BaseModel):
@@ -30,6 +39,7 @@ class ProjectOut(BaseModel):
     still_moments: bool = False  # Find / Skip still moments is offered on this project's videos
     keep_format: bool = True  # videos keep the stream's own format (no conversion)
     identify_people: bool = False  # each new mark is matched to the person behind it
+    person_model: str | None = None  # the detector chosen for this project; None = the server's default
     created_at: datetime
     # filled in by the list endpoint (zeros for a project that was just created)
     video_count: int = 0
@@ -370,6 +380,12 @@ class MatchIn(BaseModel):
 
 class PersonChoiceIn(BaseModel):
     rank: int = Field(ge=1, le=10)
+
+
+class PersonClickIn(BaseModel):
+    x: float = Field(ge=0, le=1)  # where the reviewer clicked, 0..1 across the picture
+    y: float = Field(ge=0, le=1)
+    t: float = Field(ge=0)  # the video time of the picture they clicked on, seconds
 
 
 class MarkingsFileType(BaseModel):

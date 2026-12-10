@@ -37,9 +37,12 @@ class Settings(BaseSettings):
     snapshot_timeout_s: int = 3
     snapshot_max_bytes: int = 5_000_000
     # finding the person behind a mark (app/vision): the ONNX model file lives in data_dir/models/ (scripts/export_person_model.py)
-    person_model: str = "yolo11n.onnx"
-    person_conf: float = 0.3
+    person_model: str = "yolo26s"  # a name from vision/catalog.py (file data/models/yolo26s-960.onnx), or an exact file name
+    person_conf: float = 0.2  # low on purpose: an extra box costs the reviewer a glance, a missed person costs the mark
+    person_imgsz: int = 960  # the input size the model files were exported for (scripts/export_person_model.py --imgsz)
     person_fps: float = 8.0
+    person_tracker: str = "byte"  # "byte" (Kalman + two-pass, vision/bytetrack.py) or "iou" (the old overlap-only tracker)
+    person_relink: bool = False  # join broken pieces of a person by appearance (needs the re-ID model; no gain seen in the replay yet)
     person_before_s: float = 1.5  # look this long before the mark (the mark is made after the person already passed)
     person_after_s: float = 0.5
     person_max_candidates: int = 3

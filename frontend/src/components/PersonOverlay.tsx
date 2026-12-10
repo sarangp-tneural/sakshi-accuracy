@@ -20,6 +20,8 @@ interface Props {
   busy: boolean;
   onChoose: (rank: number) => void;
   onNone: () => void;
+  onClickPerson: () => void; // "I'll click them myself": the next click on the video is the person
+  clicking: boolean; // that click is being waited for
   onCancel: () => void;
   progress?: string; // "Mark 2 of 5", while going through all the unsure marks
   hint?: string; // the keys that work while reviewing
@@ -27,7 +29,7 @@ interface Props {
 }
 
 /** Boxes over the picture. Positions are set straight on the SVG from the video's current time (no React render per frame). */
-export default function PersonOverlay({ box, videoRef, people, review, note, busy, onChoose, onNone, onCancel, progress, hint, onSkip }: Props) {
+export default function PersonOverlay({ box, videoRef, people, review, note, busy, onChoose, onNone, onClickPerson, clicking, onCancel, progress, hint, onSkip }: Props) {
   const boxRef = useRef(box); boxRef.current = box;
   const saved = useRef<(SVGGElement | null)[]>([]);
   const cands = useRef<(SVGGElement | null)[]>([]);
@@ -93,6 +95,7 @@ export default function PersonOverlay({ box, videoRef, people, review, note, bus
       {review && (
         <div className="pickbanner person-banner" role="status" data-ui>
           <span>👤 {progress && <b>{progress} · </b>}{note}</span>
+          <Button size="sm" disabled={busy} variant={clicking ? "primary" : undefined} onClick={onClickPerson} title="Click the person on the video yourself (C)">{clicking ? "Click them on the video…" : "Click the person"}</Button>
           <Button size="sm" disabled={busy} onClick={onNone}>None of these</Button>
           {onSkip && <Button size="sm" disabled={busy} onClick={onSkip}>Skip</Button>}
           <Button size="sm" variant="ghost" onClick={onCancel}>{progress ? "Stop (Esc)" : "Cancel (Esc)"}</Button>

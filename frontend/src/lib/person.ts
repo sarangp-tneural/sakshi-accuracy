@@ -55,9 +55,9 @@ export function pollNeeded(running: number[], lastMarkAt: number | null, now: nu
 export function personNote(state: string, confident: boolean | null, candidates: number): string {
   if (state === "running") return "Looking for the person…";
   if (state === "failed") return "Could not look for the person (is the vision worker running and the model installed?)";
-  if (state === "none" && confident !== null && candidates === 0) return "Nobody was found around this mark.";
+  if (state === "none" && confident !== null && candidates === 0) return "Nobody was found around this mark. Click the person yourself (C), or choose None of these.";
   if (state === "none") return "Not looked at yet.";
-  if (state === "needs_choice") return "Click the right person.";
+  if (state === "needs_choice") return "Click the right person, or none of these.";
   return "";
 }
 
@@ -89,14 +89,15 @@ export function sessionProgress(handled: number, remaining: number): { index: nu
   return { index: handled + 1, total: handled + remaining };
 }
 
-export type ReviewKey = { type: "pick"; rank: number } | { type: "none" } | { type: "skip" } | null;
+export type ReviewKey = { type: "pick"; rank: number } | { type: "none" } | { type: "click" } | { type: "skip" } | null;
 
 /** What a key does while a review is open. Digits pick that numbered person (only if there is one); 0 or N = none of these;
- *  S = skip to the next mark (only in a session). Anything else, or a key with a modifier, is left to the page. */
+ *  C = click the person yourself; S = skip to the next mark (only in a session). Anything else, or a key with a modifier, is left to the page. */
 export function reviewKeyAction(e: { key: string; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean }, ranks: number[], inSession: boolean): ReviewKey {
   if (e.ctrlKey || e.altKey || e.metaKey) return null;
   if (/^[1-9]$/.test(e.key)) { const rank = Number(e.key); return ranks.includes(rank) ? { type: "pick", rank } : null; }
   if (e.key === "0" || e.key === "n" || e.key === "N") return { type: "none" };
+  if (e.key === "c" || e.key === "C") return { type: "click" };
   if ((e.key === "s" || e.key === "S") && inSession) return { type: "skip" };
   return null;
 }

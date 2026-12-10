@@ -24,6 +24,7 @@ MEDIA_QUEUE = "media"
 VISION_QUEUE = "vision"
 celery.conf.task_routes = {
     "app.worker.detect_person": {"queue": VISION_QUEUE},
+    "app.worker.pick_person_at": {"queue": VISION_QUEUE},
     "app.worker.process_upload": {"queue": MEDIA_QUEUE},
     "app.worker.finalize_recording": {"queue": MEDIA_QUEUE},
     "app.worker.convert_to_h264": {"queue": MEDIA_QUEUE},
@@ -229,18 +230,37 @@ def analyze_stills(video_id: int) -> None:
         control.stills_fail(video_id)
 
 
-_detector = None
+_detectors: dict[str, object] = {}
 
 
-def get_detector():
-    """The person detector, loaded once per worker process (loading the model takes a moment)."""
-    global _detector
-    if _detector is None:
+_reid = None
+
+
+def get_reid_features():
+    """The appearance model's `features` function when joining broken tracks is switched on and the model file exists, else None."""
+    global _reid
+    path = settings.data_dir / "models" / settings.reid_model
+    if not settings.person_relink or not path.is_file():
+        return None
+    if _reid is None:
+        from .vision.reid import OnnxReid
+
+        _reid = OnnxReid(path, threads=settings.reid_threads)
+    return _reid.features
+
+
+def get_detector(name: str | None = None):
+    """The person detector a project chose (None = the server's default), loaded once per worker process per model (loading takes
+    a moment). Detectors are small (tens of MB), and a server normally uses one or two."""
+    from .vision.catalog import model_file
+
+    name = name or settings.person_model
+    if name not in _detectors:
         from .vision.detect import OnnxPersonDetector
 
-        _detector = OnnxPersonDetector(settings.data_dir / "models" / settings.person_model, conf=settings.person_conf,
-                                       threads=settings.person_threads)
-    return _detector
+        _detectors[name] = OnnxPersonDetector(model_file(settings.data_dir / "models", name, settings.person_imgsz),
+                                              conf=settings.person_conf, threads=settings.person_threads)
+    return _detectors[name]
 
 
 @celery.task
@@ -258,6 +278,7 @@ def detect_person(mark_id: int) -> None:
             control.person_clear(mark_id)
             return
         line = v.lines[0]
+        model = db.get(Project, v.project_id).person_model
         job = dict(playback=Path(v.playback_path), width=v.playback_width, height=v.playback_height,
                    t=m.time_s, line=(line["x1"], line["y1"], line["x2"], line["y2"]), in_side=line.get("in_side"),
                    direction=m.direction, pin=(m.x, m.y) if m.x is not None and m.y is not None else None)
@@ -270,8 +291,8 @@ def detect_person(mark_id: int) -> None:
 
             job["width"], job["height"] = probe_size(job["playback"])
         found = identify(job.pop("playback"), job.pop("width"), job.pop("height"), job.pop("t"), job.pop("line"), job.pop("in_side"),
-                         job.pop("direction"), job.pop("pin"), get_detector(), fps=settings.person_fps,
-                         before=settings.person_before_s, after=settings.person_after_s, max_n=settings.person_max_candidates)
+                         job.pop("direction"), job.pop("pin"), get_detector(model), fps=settings.person_fps,
+                         before=settings.person_before_s, after=settings.person_after_s, max_n=settings.person_max_candidates, tracker=settings.person_tracker, features=get_reid_features())
         person_store.write_candidates(video_id, mark_id, found)
         if found.candidates and found.confident:
             with SessionLocal() as db:
@@ -283,6 +304,48 @@ def detect_person(mark_id: int) -> None:
         control.person_clear(mark_id)
     except Exception:  # noqa: BLE001
         log.exception("could not find the person behind mark %s", mark_id)
+        control.person_fail(mark_id)
+
+
+@celery.task
+def pick_person_at(mark_id: int, x: float, y: float, t: float) -> None:
+    """The reviewer clicked the person themselves (x, y: 0..1 on the picture at time t). Find the detector's box under the click, or
+    make a person-sized box round it, and save it as the person behind the mark. A failure never touches the mark or the video."""
+    from .vision.frames import probe_size, read_window
+    from .vision.pipeline import Found, norm_box
+    from .vision.pick import Candidate
+    from .vision.crops import crop_jpeg
+    from .vision.pick_at import box_at_click
+
+    if not control.person_running(mark_id):
+        return
+    try:
+        with SessionLocal() as db:
+            m = db.get(Mark, mark_id)
+            v = db.get(Video, m.video_id) if m else None
+            if not m or not v or v.video_removed_at is not None or not v.playback_path:
+                control.person_clear(mark_id)
+                return
+            playback, w, h, model, project_id, video_name = Path(v.playback_path), v.playback_width, v.playback_height, None, v.project_id, v.name
+            model = db.get(Project, project_id).person_model
+            label = db.get(MarkingType, m.marking_type_id).label if m.marking_type_id else None
+        if not w or not h:
+            w, h = probe_size(playback)
+        frames = read_window(playback, max(0.0, t - 0.06), t + 0.12, settings.person_fps, w, h)
+        if not frames:
+            raise RuntimeError("could not read the video at that moment")
+        ft, frame = min(frames, key=lambda tf: abs(tf[0] - t))
+        box = box_at_click(get_detector(model), frame, (x * w, y * h))
+        cand = Candidate(1, "manual", ft, float("inf"), box, [(ft, box)])
+        found = Found([cand], False, [crop_jpeg(frame, box)], w, h)
+        person_store.write_candidates(v.id, mark_id, found)
+        with SessionLocal() as db:
+            m = db.get(Mark, mark_id)
+            if m:
+                person_store.choose(db, m, project_id, video_name, label, 1, "reviewer", overridden=True)
+        control.person_clear(mark_id)
+    except Exception:  # noqa: BLE001
+        log.exception("could not save the person clicked for mark %s", mark_id)
         control.person_fail(mark_id)
 
 

@@ -58,7 +58,8 @@ def crop_for_mark(db: Session, mark_id: int) -> PersonCrop | None:
     return db.scalar(select(PersonCrop).where(PersonCrop.mark_id == mark_id))
 
 
-def choose(db: Session, mark: Mark, project_id: int, video_name: str, marking_label: str | None, rank: int, source: str) -> PersonCrop:
+def choose(db: Session, mark: Mark, project_id: int, video_name: str, marking_label: str | None, rank: int, source: str,
+           overridden: bool | None = None) -> PersonCrop:
     """Keep candidate `rank` as THE person for this mark (replacing an earlier choice). Raises LookupError if there is no such
     candidate or its picture is gone."""
     data = read_candidates(mark.video_id, mark.id)
@@ -74,7 +75,8 @@ def choose(db: Session, mark: Mark, project_id: int, video_name: str, marking_la
     crop.video_id, crop.video_name, crop.time_s = mark.video_id, video_name, mark.time_s
     crop.direction, crop.marking_label = mark.direction, marking_label
     crop.box, crop.track = cand["box"], cand["track"]
-    crop.source, crop.overridden = source, source == "reviewer" and rank != 1
+    crop.source = source
+    crop.overridden = (source == "reviewer" and rank != 1) if overridden is None else overridden
     crop.embedding = None  # a new picture: its appearance vector is computed again when needed
     db.flush()  # the id names the file
     dest = people_dir(project_id) / f"{crop.id}.jpg"

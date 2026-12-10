@@ -7,13 +7,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .. import control, person_store, worker
+from ..config import settings
 from ..db import get_db
 from ..deps import current_user, get_mark, get_person_crop, get_project, get_video
 from ..models import Mark, MarkingType, PersonCrop, Project, User, Video
-from ..schemas import (MatchIn, PersonCandidateOut, PersonChoiceIn, PersonCropOut, PersonStateOut, PersonStatsOut,
+from ..schemas import (MatchIn, PersonCandidateOut, PersonChoiceIn, PersonClickIn, PersonCropOut, PersonStateOut, PersonStatsOut,
                        ReidSuggestionOut, ReidSuggestionsOut, VideoPeopleOut)
 
 router = APIRouter(tags=["people"])
+
+
+@router.get("/person-models")
+def person_models(user: User = Depends(current_user)) -> dict:
+    """The detectors a project can choose from, which are installed on this server, and the server's default."""
+    from ..vision.catalog import available
+
+    default = settings.person_model.removesuffix(".onnx")
+    return {"models": available(settings.data_dir / "models", settings.person_imgsz), "default": default}
 
 
 def check_can_identify(project: Project, v: Video) -> None:
@@ -131,6 +141,20 @@ def choose(mark_id: int, body: PersonChoiceIn, db: Session = Depends(get_db), us
     except LookupError:
         raise HTTPException(404, "No such candidate (it may have been replaced or removed with the video)")
     return state_of(db, m)
+
+
+@router.put("/marks/{mark_id}/person/manual", status_code=202, response_model=PersonStateOut)
+def choose_by_click(mark_id: int, body: PersonClickIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The reviewer clicked the person on the picture (when none of the suggestions was right): the box under the click is saved
+    as the person behind this mark, replacing an earlier choice."""
+    m = get_mark(db, user, mark_id)
+    v = get_video(db, user, m.video_id)
+    check_can_identify(get_project(db, user, v.project_id), v)
+    if control.person_running(m.id):
+        raise HTTPException(409, "Still looking; try again in a moment")
+    control.person_start(m.id)
+    worker.pick_person_at.delay(m.id, body.x, body.y, body.t)
+    return PersonStateOut(state="running")
 
 
 @router.delete("/marks/{mark_id}/person", status_code=204)

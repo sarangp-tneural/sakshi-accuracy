@@ -113,6 +113,11 @@ describe("review session", () => {
     expect(reviewKeyAction({ key: "S" }, [1], true)).toEqual({ type: "skip" });
     expect(reviewKeyAction({ key: "s" }, [1], false)).toBeNull();
   });
+  it("C means click the person yourself", () => {
+    expect(reviewKeyAction({ key: "c" }, [], false)).toEqual({ type: "click" });
+    expect(reviewKeyAction({ key: "C" }, [1, 2], true)).toEqual({ type: "click" });
+    expect(reviewKeyAction({ key: "c", ctrlKey: true }, [], false)).toBeNull(); // copy stays copy
+  });
   it("leaves other keys and keys with a modifier to the page", () => {
     for (const key of ["f", " ", "ArrowRight", "Escape", "x"]) expect(reviewKeyAction({ key }, [1, 2, 3], true)).toBeNull();
     expect(reviewKeyAction({ key: "1", ctrlKey: true }, [1], true)).toBeNull();

@@ -37,7 +37,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 const body = (b: unknown) => JSON.stringify(b);
 
 export interface Project {
-  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean;
+  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean; person_model: string | null;
   video_count: number; recording_count: number; connecting_count: number; processing_count: number; failed_count: number; camera_count: number;
   mark_total: number; mark_in: number; mark_out: number; compared_count: number; total_duration_s: number; last_activity_at: string | null;
 }
@@ -147,7 +147,7 @@ export const api = {
   me: () => req<{ id: number; email: string }>("/auth/me"),
   login: (email: string, password: string) => req<{ token: string }>("/auth/login", { method: "POST", body: body({ email, password }) }),
   projects: () => req<Project[]>("/projects"),
-  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
+  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean; person_model?: string }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
   deleteProject: (id: number) => req<void>(`/projects/${id}`, { method: "DELETE" }),
   createProject: (name: string) => req<Project>("/projects", { method: "POST", body: body({ name }) }),
   videos: (pid: number, params: URLSearchParams, signal?: AbortSignal) => req<VideoList>(`/projects/${pid}/videos?${params.toString()}`, { signal }),
@@ -199,7 +199,9 @@ export const api = {
   videoPeople: (vid: number) => req<VideoPeople>(`/videos/${vid}/people`),
   person: (markId: number) => req<PersonState>(`/marks/${markId}/person`),
   detectPerson: (markId: number) => req<PersonState>(`/marks/${markId}/person/detect`, { method: "POST" }),
+  pickPersonAt: (markId: number, x: number, y: number, t: number) => req<PersonState>(`/marks/${markId}/person/manual`, { method: "PUT", body: body({ x, y, t }) }),
   choosePerson: (markId: number, rank: number) => req<PersonState>(`/marks/${markId}/person`, { method: "PUT", body: body({ rank }) }),
+  personModels: () => req<{ models: { name: string; available: boolean }[]; default: string }>("/person-models"),
   identifyAll: (vid: number) => req<{ queued: number }>(`/videos/${vid}/people/detect-all`, { method: "POST" }),
   cancelIdentify: (vid: number) => req<void>(`/videos/${vid}/people/cancel`, { method: "POST" }),
   peopleStats: (pid: number) => req<PersonStats>(`/projects/${pid}/people-stats`),

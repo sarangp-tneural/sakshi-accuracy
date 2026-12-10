@@ -102,3 +102,30 @@ def rank_candidates(samples: list[Sample], p1: Point, p2: Point, in_side: str | 
             break
     confident = len(cross_tracks) == 1 and (pinned is None or pinned == cross_tracks[0])
     return out, confident
+
+
+def assign_marks(per_mark: list[list[Candidate]], directions: list[str | None]) -> list[list[Candidate]]:
+    """Marks close together in time are different people: one person cannot be the answer for two marks that count the same way.
+    `per_mark[i]` is mark i's candidates, best first, all from ONE shared tracking of the union of their windows (so track ids mean
+    the same person in every list). Marks that go the same way compete for people (best total rank wins, by the Hungarian
+    method); the person a mark is given is moved to the front of its list, the rest keep their order. A pinned first pick stays.
+    Nothing is removed: the reviewer still sees the alternatives."""
+    from scipy.optimize import linear_sum_assignment
+
+    out = [list(c) for c in per_mark]
+    for d in {d for d in directions}:
+        idx = [i for i, x in enumerate(directions) if x == d and per_mark[i]]
+        if len(idx) < 2:
+            continue
+        tracks = sorted({c.track for i in idx for c in per_mark[i]})
+        miss = 10.0 * len(tracks)  # a person who is not among a mark's candidates is a very poor answer for it
+        cost = [[next((float(r) + min(c.dist_px, 1e4) / 1e5 for r, c in enumerate(per_mark[i]) if c.track == tr), miss) for tr in tracks] for i in idx]
+        # more marks than people: some marks get a dummy column and keep their own order
+        rows, cols = linear_sum_assignment(cost)
+        for r, c in zip(rows, cols):
+            i, tr = idx[r], tracks[c]
+            first = per_mark[i][0]
+            if first.reason == "pin" or first.track == tr or all(x.track != tr for x in per_mark[i]):
+                continue
+            out[i] = [x for x in per_mark[i] if x.track == tr] + [x for x in per_mark[i] if x.track != tr]
+    return out

@@ -24,6 +24,8 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
   const [stillMoments, setStillMoments] = useState<boolean | null>(null); // null while loading
   const [keepFormat, setKeepFormat] = useState<boolean | null>(null); // null while loading
   const [identifyPeople, setIdentifyPeople] = useState<boolean | null>(null); // null while loading
+  const [personModel, setPersonModel] = useState<string>(""); // "" = the server's default
+  const [models, setModels] = useState<{ models: { name: string; available: boolean }[]; default: string } | null>(null);
   useEffect(() => {
     if (projectId === undefined) return;
     let alive = true;
@@ -33,7 +35,9 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
       setStillMoments(p?.still_moments ?? false);
       setKeepFormat(p?.keep_format ?? true);
       setIdentifyPeople(p?.identify_people ?? false);
+      setPersonModel(p?.person_model ?? "");
     }, () => {});
+    api.personModels().then((m) => { if (alive) setModels(m); }, () => {});
     return () => { alive = false; };
   }, [projectId]);
   const chooseKeepFormat = (on: boolean) => {
@@ -49,6 +53,13 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
     setIdentifyPeople(on);
     api.updateProject(projectId, { identify_people: on }).then(() => { onIdentifyPeopleChange?.(on); toast.success(on ? "Identify people turned on" : "Identify people turned off"); })
       .catch((e) => { setIdentifyPeople(prev); toast.error(e); });
+  };
+  const choosePersonModel = (name: string) => {
+    if (projectId === undefined || name === personModel) return;
+    const prev = personModel;
+    setPersonModel(name);
+    api.updateProject(projectId, { person_model: name }).then(() => toast.success(name ? `People are found with ${name}` : "People are found with the server's default model"))
+      .catch((e) => { setPersonModel(prev); toast.error(e); });
   };
   const chooseStillMoments = (on: boolean) => {
     if (projectId === undefined || on === stillMoments) return;
@@ -117,6 +128,14 @@ export default function SettingsPanel({ projectId, onMarkingsChange, onStillMome
             <label className="switch"><input type="radio" name="identify-people" disabled={identifyPeople === null} checked={identifyPeople === true} onChange={() => chooseIdentifyPeople(true)} /> On</label>
           </div>
           <span className="hint">On: each new mark is matched in the background to the person behind it, using the video's line (draw one with Lines and set which side is IN). A sure match is saved by itself; otherwise you click the right person on the video. Pictures of people are kept even if the video is deleted, until you delete them (People button). Off: nothing new is looked for; saved pictures stay.</span>
+          <div className="field">
+            <label htmlFor="person-model">Detection model</label>
+            <select id="person-model" value={personModel} disabled={models === null} onChange={(e) => choosePersonModel(e.target.value)}>
+              <option value="">Server default{models ? ` (${models.default})` : ""}</option>
+              {models?.models.map((m) => <option key={m.name} value={m.name}>{m.name}{m.available ? "" : " (not installed)"}</option>)}
+            </select>
+            <span className="hint">Bigger models (s, m) find far-away and partly hidden people better but take longer for each mark. A model marked "not installed" needs its file on the server (docs/DEPLOY.md).</span>
+          </div>
         </section>
       )}
       <section className="stack">

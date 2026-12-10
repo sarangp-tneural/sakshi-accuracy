@@ -14,7 +14,7 @@ W, H = 160, 90
 LINE = {"id": "l1", "name": "Door", "x1": 0.0, "y1": 0.5, "x2": 1.0, "y2": 0.5, "color": "#ffcc00", "in_side": "right"}
 
 
-def walker_detector():
+def walker_detector(name=None):
     """A new stub per detection: one person walks down through the line (feet y 20 -> 87), another stands still inside."""
     calls = {"n": 0}
 
@@ -173,7 +173,7 @@ def test_other_users_get_404_and_anonymous_401(client, auth, run_tasks):
 def test_a_failing_detector_marks_it_failed_and_never_breaks_marking(client, auth, monkeypatch):
     monkeypatch.setattr(worker, "enqueue", lambda task, mark_id: task.delay(mark_id))
 
-    def boom():
+    def boom(name=None):
         raise FileNotFoundError("no model")
 
     monkeypatch.setattr(worker, "get_detector", boom)
@@ -344,9 +344,38 @@ def test_people_stats_count_auto_confirmed_and_corrected(client, auth, run_tasks
 
 def test_a_mark_where_nobody_was_found_is_reported_and_not_queued_again(client, auth, run_tasks, monkeypatch):
     _, vid = setup(client, auth)
-    monkeypatch.setattr(worker, "get_detector", lambda: (lambda frame: []))  # nobody in any frame
+    monkeypatch.setattr(worker, "get_detector", lambda name=None: (lambda frame: []))  # nobody in any frame
     m = mk(client, auth, vid, 3.0, "Male IN").json()
     r = client.get(f"/api/videos/{vid}/people", headers=auth).json()
     assert r["searched_empty"] == [m["id"]] and r["needs_choice"] == [] and r["crops"] == []
     assert client.post(f"/api/videos/{vid}/people/detect-all", headers=auth).json() == {"queued": 0}
     assert client.get(f"/api/marks/{m['id']}/person", headers=auth).json()["state"] == "none"  # ...and the screen says "nobody found"
+
+
+def test_project_chooses_the_detector(client, auth):
+    pid = client.post("/api/projects", json={"name": "P"}, headers=auth).json()["id"]
+    assert client.get(f"/api/projects", headers=auth).json()[0]["person_model"] is None
+    r = client.patch(f"/api/projects/{pid}", json={"person_model": "yolo26m"}, headers=auth)
+    assert r.status_code == 200 and r.json()["person_model"] == "yolo26m"
+    assert client.patch(f"/api/projects/{pid}", json={"person_model": "gpt-4"}, headers=auth).status_code == 422
+    assert client.patch(f"/api/projects/{pid}", json={"person_model": ""}, headers=auth).json()["person_model"] is None  # back to default
+    got = client.get("/api/person-models", headers=auth).json()
+    assert [m["name"] for m in got["models"]] == ["yolo26s", "yolo26m", "yolo11n", "yolo11s"] and "default" in got
+
+
+def test_the_reviewer_can_click_the_person_themselves(client, auth, run_tasks):
+    _, vid = setup(client, auth)
+    m = mk(client, auth, vid, 3.0, "Male OUT").json()
+    # a click on the person who stands still (box 20..30 x 62..82 in a W x H picture): that detection is saved
+    r = client.put(f"/api/marks/{m['id']}/person/manual", json={"x": 25 / W, "y": 70 / H, "t": 3.0}, headers=auth)
+    assert r.status_code == 202
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    assert s["state"] == "chosen" and s["person"]["source"] == "reviewer" and s["person"]["overridden"] is True
+    b = s["person"]["box"]
+    assert abs(b[0] - 20 / W) < 0.02 and abs(b[3] - 82 / H) < 0.02
+    # a click where the detector sees nobody: a person-sized box round the click, and it replaces the earlier choice
+    client.put(f"/api/marks/{m['id']}/person/manual", json={"x": 0.5, "y": 0.2, "t": 3.0}, headers=auth)
+    s = client.get(f"/api/marks/{m['id']}/person", headers=auth).json()
+    b = s["person"]["box"]
+    assert len(crops_in_db()) == 1 and b[0] < 0.5 < b[2] and b[1] < 0.2 < b[3] and s["candidates"][0]["reason"] == "manual"
+    assert client.put(f"/api/marks/{m['id']}/person/manual", json={"x": 2, "y": 0.2, "t": 3.0}, headers=auth).status_code == 422

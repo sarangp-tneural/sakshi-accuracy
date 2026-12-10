@@ -38,6 +38,8 @@ class Project(Base):
     keep_format: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     # on: each new mark is matched to the person behind it in the background (see app/vision); off by default
     identify_people: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # which detector finds the people (vision/catalog.py CHOICES); null = the server's default (config person_model)
+    person_model: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

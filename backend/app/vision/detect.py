@@ -28,11 +28,15 @@ def letterbox(frame: np.ndarray, size: int) -> tuple[np.ndarray, float, float, f
     return np.ascontiguousarray(x), r, float(int(px)), float(int(py))
 
 
-def decode(output: np.ndarray, conf: float, iou: float, r: float, px: float, py: float, w: int, h: int) -> list[Box]:
+def decode_scored(output: np.ndarray, conf: float, iou: float, r: float, px: float, py: float, w: int, h: int) -> list[tuple[Box, float]]:
     """YOLO11 raw output (1, 4+classes, N) -> person boxes in frame pixels. Class 0 is "person"."""
     import cv2
 
     o = output[0]
+    if o.ndim == 2 and o.shape[1] == 6 and o.shape[0] != 6:  # an end-to-end export: rows of [x1, y1, x2, y2, score, class], NMS already done
+        o = o[(o[:, 5] == 0) & (o[:, 4] >= conf)]
+        xs, ys = np.clip((o[:, [0, 2]] - px) / r, 0, w), np.clip((o[:, [1, 3]] - py) / r, 0, h)
+        return [((float(x[0]), float(y[0]), float(x[1]), float(y[1])), float(sc)) for x, y, sc in zip(xs, ys, o[:, 4])]
     if o.shape[0] < o.shape[1]:  # (4+classes, N) -> (N, 4+classes)
         o = o.T
     scores = o[:, 4]  # person is class 0
@@ -48,11 +52,16 @@ def decode(output: np.ndarray, conf: float, iou: float, r: float, px: float, py:
     boxes = np.stack([np.clip(x1, 0, w), np.clip(y1, 0, h), np.clip(x2, 0, w), np.clip(y2, 0, h)], axis=1)
     xywh = [[float(b[0]), float(b[1]), float(b[2] - b[0]), float(b[3] - b[1])] for b in boxes]
     idx = cv2.dnn.NMSBoxes(xywh, [float(s) for s in scores], conf, iou)
-    return [tuple(float(v) for v in boxes[i]) for i in np.array(idx).reshape(-1)]  # type: ignore[misc]
+    return [(tuple(float(v) for v in boxes[i]), float(scores[i])) for i in np.array(idx).reshape(-1)]  # type: ignore[misc]
+
+
+def decode(output: np.ndarray, conf: float, iou: float, r: float, px: float, py: float, w: int, h: int) -> list[Box]:
+    """decode_scored without the scores."""
+    return [b for b, _ in decode_scored(output, conf, iou, r, px, py, w, h)]
 
 
 class OnnxPersonDetector:
-    def __init__(self, model: Path, conf: float = 0.3, iou: float = 0.5, size: int = 640, threads: int = 0):
+    def __init__(self, model: Path, conf: float = 0.3, iou: float = 0.5, size: int | None = None, threads: int = 0):
         import onnxruntime as ort
 
         if not Path(model).is_file():
@@ -62,10 +71,15 @@ class OnnxPersonDetector:
             opts.intra_op_num_threads = threads
         self.session = ort.InferenceSession(str(model), sess_options=opts, providers=["CPUExecutionProvider"])
         self.input = self.session.get_inputs()[0].name
-        self.conf, self.iou, self.size = conf, iou, size
+        shape = self.session.get_inputs()[0].shape  # (1, 3, H, W): a model is exported for one size, so use that one
+        native = shape[2] if len(shape) == 4 and isinstance(shape[2], int) else 640
+        self.conf, self.iou, self.size = conf, iou, size or native
 
-    def __call__(self, frame: np.ndarray) -> list[Box]:
+    def scored(self, frame: np.ndarray) -> list[tuple[Box, float]]:
         h, w = frame.shape[:2]
         x, r, px, py = letterbox(frame, self.size)
         out = self.session.run(None, {self.input: x})[0]
-        return decode(out, self.conf, self.iou, r, px, py, w, h)
+        return decode_scored(out, self.conf, self.iou, r, px, py, w, h)
+
+    def __call__(self, frame: np.ndarray) -> list[Box]:
+        return [b for b, _ in self.scored(frame)]

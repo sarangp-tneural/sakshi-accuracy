@@ -109,3 +109,22 @@ def test_tracker_keeps_ids_and_starts_new_ones():
     c = tr.update([(1, 0, 11, 10), (51, 50, 61, 60)])
     assert c[0][0] == a[0][0] and c[1][0] not in (a[1][0], a[0][0])
     assert tr.update([]) == []
+
+
+def test_two_marks_do_not_both_get_the_same_person():
+    from app.vision.pick import Candidate, assign_marks
+
+    def c(track, dist=10.0):
+        return Candidate(track, "nearest", 0.0, dist, (0, 0, 1, 1))
+
+    # both marks think person 1 is the best answer; mark B has person 2 as its next best, so A keeps 1 (it is nearer) and B gets 2
+    a, b = [c(1, 5), c(2, 40)], [c(1, 30), c(2, 35)]
+    ra, rb = assign_marks([a, b], ["in", "in"])
+    assert [x.track for x in ra] == [1, 2] and [x.track for x in rb] == [2, 1]
+    # an IN and an OUT may be the same person
+    ra, rb = assign_marks([a, b], ["in", "out"])
+    assert [x.track for x in ra] == [1, 2] and [x.track for x in rb] == [1, 2]
+    # a mark with nobody and a single mark are left alone; nobody is ever dropped
+    assert assign_marks([[], a], ["in", "in"]) == [[], a] and assign_marks([a], ["in"]) == [a]
+    ra, rb = assign_marks([[c(1)], [c(1), c(2)]], ["in", "in"])
+    assert [x.track for x in ra] == [1] and sorted(x.track for x in rb) == [1, 2]
