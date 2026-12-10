@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import type { DashGroup, DashVideo, Finding, Health, RolledMetrics, ServiceState } from "../../api";
+import type { DashGroup, DashVideo, Finding, RolledMetrics } from "../../api";
 import { SEVERITY, countOffPct, matchVideo, sortVideos, type SortDir, type SortKey } from "../../lib/dashboard";
 import { fmtPct } from "../../lib/evaluation";
-import { fmtBytes, fmtDateTime } from "../../lib/format";
+import { fmtDateTime } from "../../lib/format";
 
 const n = (v: number | null | undefined) => (v === null || v === undefined ? "—" : String(v));
 
@@ -131,47 +131,5 @@ export function VideoTable({ videos, truncated }: { videos: DashVideo[]; truncat
         <span className="small muted">{Math.min(limit, rows.length)} of {rows.length}{truncated ? " (the list is limited to the newest 500 videos)" : ""}</span>
       </div>
     </>
-  );
-}
-
-const STATE = { up: { icon: "●", text: "OK", cls: "good" }, warn: { icon: "●", text: "Low", cls: "warn" }, down: { icon: "●", text: "Down", cls: "bad" }, off: { icon: "○", text: "Off", cls: "muted" } } as const;
-
-function Service({ name, s, detail }: { name: string; s: ServiceState; detail?: string }) {
-  const m = STATE[s.state];
-  return (
-    <li className="svc">
-      <span className={`dot ${m.cls}`} aria-hidden>{m.icon}</span><b>{name}</b> <span className={`small ${m.cls}`}>{m.text}</span>
-      {(detail || s.note) && <span className="small muted"> {detail}{detail && s.note ? " · " : ""}{s.note}</span>}
-    </li>
-  );
-}
-
-export function HealthPanel({ h }: { h: Health | null }) {
-  if (!h) return <p className="muted small">Checking…</p>;
-  const r = h.recordings, c = h.cameras, sv = h.services;
-  return (
-    <div className="health">
-      <ul className="svcs">
-        <Service name="Disk" s={sv.disk} detail={sv.disk.free_bytes !== undefined ? `${fmtBytes(sv.disk.free_bytes)} free · videos ${fmtBytes(sv.disk.videos_bytes ?? 0)}` : undefined} />
-        <Service name="RTSP relay" s={sv.relay} />
-        <Service name="Redis (queue)" s={sv.redis} />
-      </ul>
-      <div className="dcards small-cards">
-        <Card label="Recording now" value={String(r.active)} sub={`${r.processing} being saved`} />
-        <Card label="Failed (7 days)" value={String(r.failed_7d)} tone={r.failed_7d ? "warn" : "good"} />
-        <Card label="Cameras" value={String(c.total)} sub={`${c.recording} recording · ${c.never_recorded} never recorded`} />
-      </div>
-      {r.stuck.length > 0 && <div className="alert" role="alert">Recording that nothing is working on: {r.stuck.map((s) => <Link key={s.id} to={`/videos/${s.id}`}>{s.name}</Link>).reduce<React.ReactNode[]>((a, x, i) => (i ? [...a, ", ", x] : [x]), [])}. Check the worker.</div>}
-      {r.stuck_unknown && <p className="small muted">Could not check whether recordings are still running (Redis).</p>}
-      {c.last_failed.length > 0 && <p className="small"><span className="bad">Last recording failed:</span> {c.last_failed.map((x) => x.name).join(", ")}</p>}
-      {h.problems.length > 0 && (
-        <details><summary>Latest recording problems ({h.problems.length})</summary>
-          <ul className="problems">{h.problems.map((p) => (
-            <li key={p.id}><Link to={`/videos/${p.id}`}>{p.name}</Link> <span className={`badge ${p.status === "failed" ? "bad" : "warn"}`}>{p.status}</span> <span className="small muted">{p.reason || "no reason recorded"}</span></li>
-          ))}</ul>
-        </details>
-      )}
-      <p className="small muted">Checked {fmtDateTime(h.checked_at)}</p>
-    </div>
   );
 }

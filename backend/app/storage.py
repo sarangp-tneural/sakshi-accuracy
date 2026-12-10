@@ -50,6 +50,21 @@ def free_bytes(path: Path | None = None) -> int:
     return shutil.disk_usage(p).free
 
 
+def remove_video_files(db, v) -> int:
+    """Delete only a video's FILES (original and playable copy); the row, marks, Sakshi result and people stay. Returns the bytes freed.
+    The files go first: if that fails the database is left untouched, so a retry can finish. Raises OSError."""
+    from .models import now
+
+    folder = video_path(v.id)
+    freed = dir_size(folder)
+    if folder.exists():
+        shutil.rmtree(folder)
+    v.file_path = v.playback_path = None
+    v.video_removed_at = now()
+    db.commit()
+    return freed
+
+
 def ensure_disk_space(needed: int) -> None:
     if free_bytes() < needed + settings.min_free_disk_bytes:
         raise HTTPException(507, "Not enough free disk space")

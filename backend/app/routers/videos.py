@@ -383,16 +383,10 @@ def remove_video_file(video_id: int, db: Session = Depends(get_db), user: User =
         raise HTTPException(409, "The video file was already deleted")
     if v.status not in ("ready", "partial", "failed"):
         raise HTTPException(409, "Wait until the video is saved, or stop the recording first")
-    folder = storage.video_path(video_id)
-    freed = storage.dir_size(folder)
     try:
-        if folder.exists():
-            shutil.rmtree(folder)
+        freed = storage.remove_video_files(db, v)
     except OSError as e:
         raise HTTPException(500, f"Could not delete the video file: {e.strerror or e}") from None
-    v.file_path = v.playback_path = None
-    v.video_removed_at = now()
-    db.commit()
     return VideoFileRemovedOut(video=with_summary(db, [v])[0], freed_bytes=freed)
 
 

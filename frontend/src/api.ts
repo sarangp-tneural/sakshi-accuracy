@@ -37,7 +37,7 @@ async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
 const body = (b: unknown) => JSON.stringify(b);
 
 export interface Project {
-  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean; person_model: string | null; bounce_s: number;
+  id: number; name: string; created_at: string; still_moments: boolean; keep_format: boolean; identify_people: boolean; person_model: string | null; bounce_s: number; cleanup_days?: number | null;
   video_count: number; recording_count: number; connecting_count: number; processing_count: number; failed_count: number; camera_count: number;
   mark_total: number; mark_in: number; mark_out: number; compared_count: number; total_duration_s: number; last_activity_at: string | null;
 }
@@ -151,21 +151,20 @@ export interface Dashboard {
   activity: { marks_per_day: { date: string; marks: number }[]; videos_per_day: { date: string; videos: number }[]; funnel: { added: number; marked: number; sakshi: number; tp: number } };
   status_counts: Record<string, number>; videos: DashVideo[]; truncated: boolean;
 }
-export interface ServiceState { state: "up" | "down" | "off" | "warn"; note?: string | null; free_bytes?: number; min_free_bytes?: number; videos_bytes?: number }
-export interface Health {
-  recordings: { active: number; processing: number; failed_7d: number; stuck: { id: number; name: string }[]; stuck_unknown: boolean };
-  cameras: { total: number; recording: number; never_recorded: number; last_failed: { id: number; name: string }[] };
-  services: { disk: ServiceState; redis: ServiceState; relay: ServiceState };
-  problems: { id: number; name: string; status: string; reason: string; when: string }[];
-  checked_at: string;
-}
+export interface StorageProject { id: number; name: string; videos: number; bytes: number; cleanup_days: number | null }
+export interface StorageSummary { total_bytes: number; used_bytes: number; free_bytes: number; min_free_bytes: number; low: boolean; user_videos_bytes: number; other_bytes: number; projects: StorageProject[] }
+export type StorageTag = "no_marks" | "no_result" | "has_people";
+export interface StorageVideo { id: number; name: string; project_id: number; project_name: string; source: string; status: string; recorded_at: string; disk_bytes: number; mark_total: number; sakshi_entered: boolean; has_people: boolean; tags: StorageTag[] }
+export interface StorageVideos { items: StorageVideo[]; total: number; page: number; page_size: number; total_bytes: number }
+export interface RemoveFilesResult { freed_bytes: number; removed: number[]; skipped: { id: number; reason: string }[] }
+export interface CleanPreview { days: number | null; items: StorageVideo[]; total_bytes: number }
 export interface UserSettings { reaction_delay_s: number; sound_enabled: boolean; slow_after_jump: boolean; key_bindings: Bindings }
 
 export const api = {
   me: () => req<{ id: number; email: string }>("/auth/me"),
   login: (email: string, password: string) => req<{ token: string }>("/auth/login", { method: "POST", body: body({ email, password }) }),
   projects: () => req<Project[]>("/projects"),
-  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean; person_model?: string; bounce_s?: number }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
+  updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean; person_model?: string; bounce_s?: number; cleanup_days?: number }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),
   deleteProject: (id: number) => req<void>(`/projects/${id}`, { method: "DELETE" }),
   createProject: (name: string) => req<Project>("/projects", { method: "POST", body: body({ name }) }),
   videos: (pid: number, params: URLSearchParams, signal?: AbortSignal) => req<VideoList>(`/projects/${pid}/videos?${params.toString()}`, { signal }),
@@ -248,8 +247,15 @@ export const api = {
   comparison: (vid: number) => req<Comparison>(`/videos/${vid}/comparison`),
   dashboard: (p: { project_id?: number | null; days: number; group: "project" | "camera" }, signal?: AbortSignal) =>
     req<Dashboard>(`/dashboard?days=${p.days}&group=${p.group}${p.project_id ? `&project_id=${p.project_id}` : ""}`, { signal }),
-  dashboardHealth: (project_id?: number | null, signal?: AbortSignal) =>
-    req<Health>(`/dashboard/health${project_id ? `?project_id=${project_id}` : ""}`, { signal }),
+  storageSummary: () => req<StorageSummary>("/storage/summary"),
+  storageVideos: (q: { project_id?: number | null; sort: string; q: string; tag: string; page: number }) => {
+    const p = new URLSearchParams({ sort: q.sort, tag: q.tag, page: String(q.page) });
+    if (q.q.trim()) p.set("q", q.q.trim());
+    if (q.project_id) p.set("project_id", String(q.project_id));
+    return req<StorageVideos>(`/storage/videos?${p}`);
+  },
+  removeFiles: (video_ids: number[]) => req<RemoveFilesResult>("/storage/remove-files", { method: "POST", body: body({ video_ids }) }),
+  cleanPreview: (project_id: number) => req<CleanPreview>(`/storage/clean-preview?project_id=${project_id}`),
   evaluation: (vid: number) => req<Evaluation>(`/videos/${vid}/evaluation`),
   putEvaluation: (vid: number, e: EvalInputs) => req<Evaluation>(`/videos/${vid}/evaluation`, { method: "PUT", body: body(e) }),
   projectEvaluation: (pid: number) => req<ProjectEvaluation>(`/projects/${pid}/evaluation`),

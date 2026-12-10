@@ -7,6 +7,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/count.css";
 import "./styles/dashboard.css";
+import "./styles/storage.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

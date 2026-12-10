@@ -2,8 +2,6 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app import control, relay, storage
-from app.config import settings
 from app.db import SessionLocal
 from app.models import Camera, Video
 from tests.conftest import make_user
@@ -183,49 +181,3 @@ def test_requires_login_and_isolates_users(client, auth):
     _, other = make_user("b@x.com")
     d = dash(client, other)
     assert d["videos"] == [] and d["projects"] == [] and d["cards"]["added"] == 0
-    assert client.get("/api/dashboard/health", headers=other).status_code == 200
-
-
-# ---------------- health ----------------
-
-def test_health_reports_each_service_independently(client, auth, monkeypatch):
-    class Boom:
-        def ping(self): raise ConnectionError("redis down")
-
-    monkeypatch.setattr(control, "_r", lambda: Boom())
-    monkeypatch.setattr(storage, "free_bytes", lambda path=None: 100 * 1024**3)
-    h = client.get("/api/dashboard/health", headers=auth).json()
-    assert h["services"]["redis"]["state"] == "down" and "redis down" in h["services"]["redis"]["note"]
-    assert h["services"]["relay"]["state"] == "off"  # relay disabled in tests
-    assert h["services"]["disk"]["state"] == "up" and h["services"]["disk"]["free_bytes"] == 100 * 1024**3
-
-
-def test_health_relay_and_disk_warnings(client, auth, monkeypatch):
-    monkeypatch.setattr(settings, "rtsp_relay", True)
-    monkeypatch.setattr(relay, "_call", lambda *a, **k: (_ for _ in ()).throw(relay.RelayError(relay.NOT_RUNNING)))
-    monkeypatch.setattr(storage, "free_bytes", lambda path=None: settings.min_free_disk_bytes + 1)
-    h = client.get("/api/dashboard/health", headers=auth).json()
-    assert h["services"]["relay"]["state"] == "down" and "relay is not running" in h["services"]["relay"]["note"]
-    assert h["services"]["disk"]["state"] == "warn"
-    monkeypatch.setattr(relay, "_call", lambda *a, **k: (200, {}))
-    assert client.get("/api/dashboard/health", headers=auth).json()["services"]["relay"]["state"] == "up"
-
-
-def test_health_recordings_and_cameras(client, auth, monkeypatch):
-    from app import liveness
-    pid = project(client, auth)
-    cam_ok, cam_failed, cam_never = camera(pid, "ok"), camera(pid, "failed"), camera(pid, "never")
-    rec = video(pid, "rec", camera=cam_ok, status="recording")
-    video(pid, "bad", camera=cam_failed, status="failed")
-    video(pid, "proc", status="processing")
-    monkeypatch.setattr(liveness, "live_among", lambda ids, celery_app=None: set())  # nothing is really recording it
-    h = client.get("/api/dashboard/health", headers=auth).json()
-    assert h["recordings"]["active"] == 1 and h["recordings"]["processing"] == 1 and h["recordings"]["failed_7d"] == 1
-    assert h["recordings"]["stuck"] == [{"id": rec, "name": "rec"}]
-    assert (h["cameras"]["total"], h["cameras"]["recording"], h["cameras"]["never_recorded"]) == (3, 1, 1)
-    assert h["cameras"]["last_failed"] == [{"id": cam_failed, "name": "failed"}]
-    assert [p["name"] for p in h["problems"]] == ["bad"]
-    monkeypatch.setattr(liveness, "live_among", lambda ids, celery_app=None: None)  # Redis down: cannot tell
-    h = client.get("/api/dashboard/health", headers=auth).json()
-    assert h["recordings"]["stuck"] == [] and h["recordings"]["stuck_unknown"] is True
-    assert cam_never

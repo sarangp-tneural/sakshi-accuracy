@@ -96,6 +96,8 @@ def patch_project(project_id: int, body: ProjectPatch, db: Session = Depends(get
         p.identify_people = body.identify_people
     if body.bounce_s is not None:
         p.bounce_s = body.bounce_s
+    if body.cleanup_days is not None:
+        p.cleanup_days = body.cleanup_days or None
     if body.person_model is not None:
         p.person_model = body.person_model or None
     db.commit()

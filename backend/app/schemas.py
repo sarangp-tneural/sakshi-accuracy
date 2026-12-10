@@ -23,6 +23,7 @@ class ProjectPatch(BaseModel):
     identify_people: bool | None = None
     person_model: str | None = None  # one of vision/catalog.py CHOICES, or "" to go back to the server's default
     bounce_s: int | None = Field(default=None, ge=5, le=86400)  # a visit shorter than this is a bounce
+    cleanup_days: int | None = Field(default=None, ge=0, le=3650)  # 0 turns the cleanup rule off
 
     @field_validator("person_model")
     @classmethod
@@ -42,6 +43,7 @@ class ProjectOut(BaseModel):
     identify_people: bool = False  # each new mark is matched to the person behind it
     person_model: str | None = None  # the detector chosen for this project; None = the server's default
     bounce_s: int = 120  # a matched visit shorter than this many seconds is a bounce
+    cleanup_days: int | None = None  # Storage & Cleanup: files older than this many days may be cleared (None = no rule)
     created_at: datetime
     # filled in by the list endpoint (zeros for a project that was just created)
     video_count: int = 0
@@ -618,3 +620,63 @@ class SettingsIn(BaseModel):
     sound_enabled: bool
     slow_after_jump: bool
     key_bindings: dict
+
+
+# ---- Storage & Cleanup ----
+
+class StorageProjectOut(BaseModel):
+    id: int
+    name: str
+    videos: int  # videos whose files are still on disk
+    bytes: int  # what those files take
+    cleanup_days: int | None = None
+
+
+class StorageSummaryOut(BaseModel):
+    total_bytes: int  # the disk the data folder is on
+    used_bytes: int
+    free_bytes: int
+    min_free_bytes: int  # recording stops below this
+    low: bool  # free space is getting close to that limit
+    user_videos_bytes: int  # the video files of this user's projects
+    other_bytes: int  # everything else on the disk (other users, models, the database, the system)
+    projects: list[StorageProjectOut]
+
+
+class StorageVideoOut(BaseModel):
+    id: int
+    name: str
+    project_id: int
+    project_name: str
+    source: str
+    status: str
+    recorded_at: datetime
+    disk_bytes: int
+    mark_total: int
+    sakshi_entered: bool
+    has_people: bool
+    tags: list[str]  # no_marks | no_result | has_people: what would be lost for good-looking reasons if the file went (the file itself is only the video)
+
+
+class StorageVideosOut(BaseModel):
+    items: list[StorageVideoOut]
+    total: int
+    page: int
+    page_size: int
+    total_bytes: int  # the size of all videos matching the filters, not only this page
+
+
+class RemoveFilesIn(BaseModel):
+    video_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class RemoveFilesOut(BaseModel):
+    freed_bytes: int
+    removed: list[int]
+    skipped: list[dict]  # {id, reason}
+
+
+class CleanPreviewOut(BaseModel):
+    days: int | None
+    items: list[StorageVideoOut]
+    total_bytes: int

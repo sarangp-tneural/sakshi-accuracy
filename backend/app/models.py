@@ -42,6 +42,8 @@ class Project(Base):
     person_model: Mapped[str | None] = mapped_column(String(40), nullable=True)
     # a visitor who stays shorter than this (seconds, real time between the matched IN and OUT) counts as a bounce; differs per shop
     bounce_s: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    # Storage & Cleanup rule: video files older than this many days (and already counted) may be cleared; null = no rule
+    cleanup_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

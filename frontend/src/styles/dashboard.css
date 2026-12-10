@@ -54,10 +54,6 @@
 .trend circle.l1 { fill: var(--c1); } .trend circle.l2 { fill: var(--c2); }
 .cols .col { fill: var(--c1); }
 
-.health { display: flex; flex-direction: column; gap: var(--s-3); }
-.svcs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.svc .dot { margin-right: 6px; }
-.problems { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 @media (max-width: 640px) { .hrow, .frow { grid-template-columns: 1fr; } .dvalue { font-size: 24px; } }
 .topnav { display: flex; align-items: center; gap: var(--s-4); }
 .topnav .toplink { font-weight: 600; color: var(--muted); }

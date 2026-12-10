@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, type Dashboard as Data, type Health } from "../api";
+import { api, type Dashboard as Data } from "../api";
 import { Columns, DivergingBars, Funnel, PairBars, TrendChart } from "../components/dashboard/charts";
-import { Findings, GroupTable, HealthPanel, SummaryCards, VideoTable } from "../components/dashboard/Panels";
+import { Findings, GroupTable, SummaryCards, VideoTable } from "../components/dashboard/Panels";
 import { EmptyState, LoadError, Spinner } from "../components/ui/bits";
 import { PERIODS, countOffPct } from "../lib/dashboard";
 
@@ -26,7 +26,6 @@ export default function Dashboard() {
   const set = (k: string, v: string | null) => setSp((cur) => { const n = new URLSearchParams(cur); if (v === null) n.delete(k); else n.set(k, v); return n; }, { replace: true });
 
   const [data, setData] = useState<Data | null>(null);
-  const [health, setHealth] = useState<Health | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
   const ctl = useRef<AbortController | null>(null);
@@ -40,7 +39,6 @@ export default function Dashboard() {
       api.dashboard({ project_id: projectId, days, group }, c.signal)
         .then((d) => { if (alive) { setData(d); setErr(""); setLoading(false); } })
         .catch((e) => { if (alive && e.name !== "AbortError") { setErr(e.message); setLoading(false); } });
-      api.dashboardHealth(projectId, c.signal).then((h) => { if (alive) setHealth(h); }).catch(() => {});
     };
     load(true);
     const t = setInterval(() => { if (document.visibilityState === "visible") load(false); }, REFRESH_MS);
@@ -99,14 +97,6 @@ export default function Dashboard() {
                   ) : <p className="muted small">No marking has a TP yet. Enter it in a video's Accuracy report, under "By marking".</p>}
                   {data.markings.length > scoredMarkings.length && <p className="small muted" style={{ margin: 0 }}>{data.markings.length - scoredMarkings.length} more marking{data.markings.length - scoredMarkings.length === 1 ? "" : "s"} without a TP.</p>}
                 </Section>
-              </div>
-              <Section title={`Results by ${group}`} wide hint="Counts are added up first, then divided, so a big video weighs more than a small one.">
-                <GroupTable groups={data.groups} by={group} />
-              </Section>
-              <Section title="Every video" wide>
-                <VideoTable videos={data.videos} truncated={data.truncated} />
-              </Section>
-              <div className="dgrid">
                 <Section title="Counting activity">
                   <b className="small">Marks counted per day</b>
                   <Columns unit="marks" data={data.activity.marks_per_day.map((d) => ({ date: d.date, n: d.marks }))} />
@@ -117,11 +107,15 @@ export default function Dashboard() {
                   ]} />
                   <div className="chips">{Object.entries(data.status_counts).map(([s, c]) => <span key={s} className={`badge ${s === "failed" ? "bad" : s === "ready" ? "good" : "partial"}`}>{s} {c}</span>)}</div>
                 </Section>
-                <Section title="System health"><HealthPanel h={health} /></Section>
               </div>
+              <Section title={`Results by ${group}`} wide hint="Counts are added up first, then divided, so a big video weighs more than a small one.">
+                <GroupTable groups={data.groups} by={group} />
+              </Section>
+              <Section title="Every video" wide>
+                <VideoTable videos={data.videos} truncated={data.truncated} />
+              </Section>
             </>
           )}
-          {data.cards.added === 0 && <Section title="System health"><HealthPanel h={health} /></Section>}
         </>
       )}
     </main>
