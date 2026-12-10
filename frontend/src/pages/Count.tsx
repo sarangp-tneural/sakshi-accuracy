@@ -445,7 +445,6 @@ export default function Count() {
   }, [enqueue, toast, id]);
 
   const seekTo = useCallback((m: LocalMark) => { setSelectedId(m.id); if (vref.current) vref.current.currentTime = m.time_s; }, []);
-  const timelineMarks = useMemo<TimelineMark[]>(() => byTime.map((m) => ({ id: m.id, time_s: m.time_s, direction: m.direction, color: (m.marking_type_id !== null ? byType.get(m.marking_type_id)?.color : null) ?? null, label: markLabel(m, byType), hasPoint: m.x !== null && m.y !== null, personCropId: cropByMark.get(m.id) ?? null, needsChoice: identifyOn && needSet.has(m.id) })), [byTime, byType, cropByMark, needSet, identifyOn]);
   const pointMarks = useMemo<PointMark[]>(() => byTime.filter((m) => m.x !== null && m.y !== null).map((m) => ({ id: m.id, time_s: m.time_s, direction: m.direction, color: (m.marking_type_id !== null ? byType.get(m.marking_type_id)?.color : null) ?? null, label: markLabel(m, byType), x: m.x!, y: m.y! })), [byTime, byType]);
 
   // ---- points: pause on the mark's frame, click the picture ----
@@ -676,6 +675,10 @@ export default function Count() {
     }
     return { cropByMark: crop, needs: need, running: run, onWho: (m: { id: number }) => { const o = of(m.id); const om = o === null ? undefined : lookupRef.current.get(o); if (om) { setSession(null); sessionRef.current = null; startWho(om); } } };
   }, [marks, owners, cropAll, needAll, runAll, startWho]);
+  const timelineMarks = useMemo<TimelineMark[]>(() => byTime.map((m) => ({ id: m.id, time_s: m.time_s, direction: m.direction, color: (m.marking_type_id !== null ? byType.get(m.marking_type_id)?.color : null) ?? null, label: markLabel(m, byType), hasPoint: m.x !== null && m.y !== null, personCropId: rowPeople.cropByMark.get(m.id) ?? null, needsChoice: identifyOn && rowPeople.needs.has(m.id) })), [byTime, byType, rowPeople, identifyOn]);
+  /** The pictures of every camera, with their times on the main video's timeline (for the People timeline, Visits and matching). */
+  const crowd = useMemo(() => peopleAll.crops.map((c) => (c.video_id === null || c.video_id === id ? c : { ...c, time_s: Math.max(0, mapTime(c.time_s, alignment?.offsets ?? {}, c.video_id, id)) })), [peopleAll.crops, id, alignment]);
+  const selectedOwner = selectedId === null ? null : owners?.get(selectedId) ?? selectedId;
   const [matching, setMatching] = useState(false);
   const colorByLabel = useMemo(() => new Map(types.map((t) => [t.label, t.color])), [types]);
   const seekToPerson = useCallback((c: PersonCrop) => { // from a photo at the bottom: jump to it in the video and scroll up to the video
@@ -842,13 +845,13 @@ export default function Count() {
         <EvaluationPanel videoId={id} version={version + resultVersion} />
       </div>
       <div className="pt-wrap">
-        <PeopleTimeline reid={people.reid ?? false} onMatch={() => setMatching(true)} crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} selectedMarkId={selectedId}
+        <PeopleTimeline reid={people.reid ?? false} onMatch={() => setMatching(true)} crops={crowd} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} selectedMarkId={selectedOwner}
           waiting={identifyOn ? reviewIds.length : 0} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onReview={startSession} />
-        <VisitsPanel videoId={id} sessionId={cs?.id ?? null} crops={people.crops} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onOpenSettings={() => setShowSettings(true)}
-          refresh={`${peopleKey}:${settingsKey}:${people.crops.map((c) => `${c.id}.${c.match_source}.${c.matched_crop_id}.${c.clock_at}`).join(",")}`}
+        <VisitsPanel videoId={id} sessionId={cs?.id ?? null} crops={crowd} canSeek={!noVideo} identifyOn={identifyOn} onSeek={seekToPerson} onOpenSettings={() => setShowSettings(true)}
+          refresh={`${peopleKey}:${settingsKey}:${crowd.map((c) => `${c.id}.${c.match_source}.${c.matched_crop_id}.${c.clock_at}`).join(",")}`}
           onRecordedAt={() => { api.video(id).then(setVideo).catch(() => {}); setPeopleKey((k) => k + 1); }} />
       </div>
-      {matching && <MatchReview crops={people.crops} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} onSeek={seekToPerson}
+      {matching && <MatchReview crops={crowd} colorOf={(label) => (label ? colorByLabel.get(label) ?? undefined : undefined)} onSeek={seekToPerson}
         onChanged={() => setPeopleKey((k) => k + 1)} onClose={() => { setMatching(false); setTimeout(focusStage, 0); }} />}
       {showPeople && <PeopleDialog projectId={video.project_id} videoId={id} refresh={people.crops.length * 1000 + people.needs_choice.length}
         identify={{ canRun: identifyOn && !noVideo, waiting: waitingMarks, running: people.running.length, batchTotal, onRun: identifyAll, onCancel: cancelIdentifyAll }} onClose={() => { setShowPeople(false); setTimeout(focusStage, 0); }} onChanged={() => setPeopleKey((k) => k + 1)} />}

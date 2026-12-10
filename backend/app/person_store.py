@@ -214,6 +214,12 @@ def ensure_features(db: Session, crops: list[PersonCrop]) -> None:
     db.commit()
 
 
+def gender_of(label: str | None) -> str | None:
+    """"male" or "female" from a marking label such as "Female OUT"; None when the label says nothing (e.g. "IN (gender unknown)")."""
+    first = (label or "").strip().lower().split(" ")[0]
+    return first if first in ("male", "female") else None
+
+
 def suggest_ins(db: Session, out: PersonCrop, n: int = 3) -> list[dict]:
     """The n earlier IN pictures that look most like this OUT picture, best first: [{id, score, time_s, taken, video_id, video_name,
     clock_at}] (taken = the OUT picture that already claimed that IN, if any).
@@ -233,6 +239,9 @@ def suggest_ins(db: Session, out: PersonCrop, n: int = 3) -> list[dict]:
     else:  # one video, or the OUT has no real time: only pictures of its own video can be ordered (by video time)
         out_when = out.time_s
         ins = [c for c in group if c.direction == "in" and c.video_id == out.video_id and c.time_s < out.time_s]
+    g = gender_of(out.marking_label)
+    if g:  # a woman's OUT is never offered a man's IN (an IN whose gender was not marked stays possible)
+        ins = [c for c in ins if gender_of(c.marking_label) in (None, g)]
     if not ins:
         return []
     ensure_features(db, [out, *ins])

@@ -98,6 +98,26 @@ def test_suggestions_rank_the_same_clothes_first(client, auth, reid_on):
         assert db.get(PersonCrop, b).embedding is not None  # computed once and kept
 
 
+def test_a_woman_out_is_not_offered_a_man_in(client, auth, reid_on):
+    vid, pid = setup_video(client, auth)
+    man = crop(vid, 5, "in", GREEN_BLACK, pid)
+    woman = crop(vid, 6, "in", RED_BLUE, pid)
+    unknown = crop(vid, 7, "in", YELLOW_WHITE, pid)
+    out = crop(vid, 30, "out", GREEN_BLACK, pid)  # the man's clothes, but this OUT is marked Female
+    with SessionLocal() as db:
+        db.get(PersonCrop, man).marking_label = "Male IN"
+        db.get(PersonCrop, woman).marking_label = "Female IN"
+        db.get(PersonCrop, unknown).marking_label = "IN (gender unknown)"
+        db.get(PersonCrop, out).marking_label = "Female OUT"
+        db.commit()
+    got = {s["crop_id"] for s in client.get(f"/api/person-crops/{out}/suggestions", headers=auth).json()["suggestions"]}
+    assert got == {woman, unknown}
+    with SessionLocal() as db:
+        db.get(PersonCrop, out).marking_label = "OUT (gender unknown)"  # no gender on the OUT: everyone is possible
+        db.commit()
+    assert len(client.get(f"/api/person-crops/{out}/suggestions", headers=auth).json()["suggestions"]) == 3
+
+
 def test_only_earlier_in_pictures_are_suggested(client, auth, reid_on):
     vid, pid = setup_video(client, auth)
     crop(vid, 50, "in", RED_BLUE, pid)  # after the OUT

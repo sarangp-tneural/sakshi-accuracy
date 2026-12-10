@@ -129,7 +129,7 @@ export default function MatchReview({ crops, colorOf, onSeek, onChanged, onClose
                       <span className="mr-badge" style={{ background: candidateColor(rank) }}>{rank}</span>
                       <img className="mr-photo" src={personCropUrl(s.crop_id)} alt={`Suggestion ${rank}`} />
                       {s.video_id != null && cur && s.video_id !== cur.video_id ? (
-                        <><span className="pt-time num" title="Real time, on another camera">{s.clock_at ? fmtClock(s.clock_at) : fmtTime(s.time_s)}</span><span className="pt-note" title={s.video_name}>{s.video_name}</span></>
+                        <><span className="pt-time num" title={s.clock_at ? `${fmtClock(s.clock_at)} real time, on another camera` : "On another camera"}>{fmtTime(s.time_s)}</span><span className="pt-note" title={s.video_name}>{s.video_name}</span></>
                       ) : <span className="pt-time num">{fmtTime(s.time_s)}</span>}
                       <span className="pt-note">{percent(s.score)}% alike</span>
                       {taken && <span className="mr-taken">already matched to OUT {fmtTime(taken.time_s)}</span>}
