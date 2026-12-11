@@ -3,16 +3,18 @@ import { useSearchParams } from "react-router-dom";
 import { api, type Dashboard as Data } from "../api";
 import { Columns, DivergingBars, Funnel, PairBars, TrendChart } from "../components/dashboard/charts";
 import { Findings, GroupTable, SummaryCards, VideoTable } from "../components/dashboard/Panels";
-import { EmptyState, LoadError, Spinner } from "../components/ui/bits";
-import { PERIODS, countOffPct } from "../lib/dashboard";
+import { EmptyState, LoadError } from "../components/ui/bits";
+import { PERIODS, SEVERITY, countOffPct } from "../lib/dashboard";
 
 const REFRESH_MS = 30_000;
 
-function Section({ title, hint, children, wide }: { title: string; hint?: string; children: React.ReactNode; wide?: boolean }) {
+function Section({ title, hint, children, wide, aside }: { title: string; hint?: string; children: React.ReactNode; wide?: boolean; aside?: React.ReactNode }) {
   return (
     <section className={`card dsection ${wide ? "wide" : ""}`}>
-      <h2>{title}</h2>
-      {hint && <p className="small muted" style={{ margin: 0 }}>{hint}</p>}
+      <header className="dshead">
+        <div><h2>{title}</h2>{hint && <p className="small muted">{hint}</p>}</div>
+        {aside}
+      </header>
       {children}
     </section>
   );
@@ -28,6 +30,7 @@ export default function Dashboard() {
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
+  const [updated, setUpdated] = useState<Date | null>(null);
   const ctl = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -37,7 +40,7 @@ export default function Dashboard() {
       const c = new AbortController(); ctl.current = c;
       if (first) setLoading(true);
       api.dashboard({ project_id: projectId, days, group }, c.signal)
-        .then((d) => { if (alive) { setData(d); setErr(""); setLoading(false); } })
+        .then((d) => { if (alive) { setData(d); setUpdated(new Date()); setErr(""); setLoading(false); } })
         .catch((e) => { if (alive && e.name !== "AbortError") { setErr(e.message); setLoading(false); } });
     };
     load(true);
@@ -51,8 +54,12 @@ export default function Dashboard() {
 
   return (
     <main className="page wide dash">
-      <div className="row ptitle">
-        <h1>Dashboard</h1><span className="spacer" />
+      <div className="row ptitle dtoolbar">
+        <div>
+          <h1>Dashboard</h1>
+          <p className="small muted dsubtitle">{PERIODS.find((p) => p.days === days)?.label ?? `${days} days`} · {projectId === null ? "All projects" : data?.projects.find((p) => p.id === projectId)?.name ?? "Project"}{updated && ` · updated ${updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`}</p>
+        </div>
+        <span className="spacer" />
         <label className="dfilter">Project
           <select value={projectId ?? ""} onChange={(e) => set("p", e.target.value || null)}>
             <option value="">All projects</option>
@@ -69,7 +76,12 @@ export default function Dashboard() {
       </div>
 
       {err && <LoadError message={err} />}
-      {loading && !data && <div><Spinner /> Loading…</div>}
+      {loading && !data && (
+        <div className="dskel" aria-busy="true" aria-label="Loading">
+          <div className="dcards hero-cards">{[0, 1, 2].map((i) => <div key={i} className="skel tall" />)}</div>
+          <div className="skel" style={{ height: 120 }} /><div className="skel" style={{ height: 260 }} />
+        </div>
+      )}
       {data && (
         <>
           <SummaryCards cards={data.cards} />
@@ -77,7 +89,8 @@ export default function Dashboard() {
             <EmptyState title="No videos in this selection">Try a longer period or another project.</EmptyState>
           ) : (
             <>
-              <Section title="Findings" hint="What is worth a look, worst first. Plain rules on your own numbers.">
+              <Section title="Findings" hint="What is worth a look, worst first. Plain rules on your own numbers."
+                aside={<div className="chips">{(["bad", "warn", "info"] as const).map((sv) => { const c = data.findings.filter((f) => f.severity === sv).length; return c ? <span key={sv} className={`badge sev ${sv}`}>{c} {SEVERITY[sv].label.toLowerCase()}</span> : null; })}</div>}>
                 <Findings items={data.findings} />
               </Section>
               <div className="dgrid">
@@ -87,9 +100,8 @@ export default function Dashboard() {
                 <Section title={`Over / under count by ${group}`} hint="Sakshi's total compared with your count, in percent of your count.">
                   <DivergingBars rows={diverging} />
                 </Section>
-                <Section title="Accuracy trend" hint="By the day each video was added.">
+                <Section title="Accuracy trend" hint="By the day each video was added." aside={<div className="legend-inline" aria-hidden><i className="l1k" /> Precision <i className="l2k" /> Recall</div>}>
                   <TrendChart points={data.trend} />
-                  <div className="legend-inline" aria-hidden><i className="l1k" /> Precision <i className="l2k" /> Recall</div>
                 </Section>
                 <Section title="By marking" hint="Each marking's accuracy where a TP was entered for it.">
                   {scoredMarkings.length ? (
@@ -97,7 +109,7 @@ export default function Dashboard() {
                   ) : <p className="muted small">No marking has a TP yet. Enter it in a video's Accuracy report, under "By marking".</p>}
                   {data.markings.length > scoredMarkings.length && <p className="small muted" style={{ margin: 0 }}>{data.markings.length - scoredMarkings.length} more marking{data.markings.length - scoredMarkings.length === 1 ? "" : "s"} without a TP.</p>}
                 </Section>
-                <Section title="Counting activity">
+                <Section title="Counting activity" hint="Marks per day and how far each video has got.">
                   <b className="small">Marks counted per day</b>
                   <Columns unit="marks" data={data.activity.marks_per_day.map((d) => ({ date: d.date, n: d.marks }))} />
                   <b className="small">How far each video has got</b>

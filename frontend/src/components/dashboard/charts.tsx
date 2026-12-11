@@ -44,7 +44,7 @@ export function DivergingBars({ rows }: { rows: { label: string; value: number |
           </div>
         );
       })}
-      <div className="dscale small muted"><span>← under-counted</span><span>over-counted →</span></div>
+      <div className="dscale small muted"><span><i className="sw under" /> under-counted</span><span>over-counted <i className="sw over" /></span></div>
     </div>
   );
 }
@@ -62,10 +62,23 @@ export function TrendChart({ points }: { points: { date: string; precision: numb
   const labelIdx = [0, Math.floor((points.length - 1) / 2), points.length - 1];
   return (
     <svg className="trend" viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Precision and recall by day, ${points.length} days`}>
-      {[0, 50, 100].map((g) => (
+      {[0, 25, 50, 75, 100].map((g) => (
         <g key={g}><line x1={P.l} x2={W - P.r} y1={P.t + h - (g / 100) * h} y2={P.t + h - (g / 100) * h} className="grid" /><text x={P.l - 6} y={P.t + h - (g / 100) * h + 4} textAnchor="end" className="axis">{g}%</text></g>
       ))}
-      <g transform={`translate(${P.l},${P.t})`}>{draw(points.map((p) => p.precision), "l1")}{draw(points.map((p) => p.recall), "l2")}</g>
+      <g transform={`translate(${P.l},${P.t})`}>
+        {draw(points.map((p) => p.precision), "l1")}{draw(points.map((p) => p.recall), "l2")}
+        {points.map((p, i) => {
+          const x = (i / (points.length - 1)) * w;
+          const tip = `${shortDay(p.date)} · ${p.videos} video${p.videos === 1 ? "" : "s"}\nPrecision ${fmtPct(p.precision)} · Recall ${fmtPct(p.recall)}`;
+          return (
+            <g key={p.date} className="tpt">
+              <rect x={x - w / points.length / 2} y={0} width={w / points.length} height={h} fill="transparent"><title>{tip}</title></rect>
+              {p.precision !== null && <circle className="dot l1" cx={x} cy={h - (p.precision / 100) * h} r={3} />}
+              {p.recall !== null && <circle className="dot l2" cx={x} cy={h - (p.recall / 100) * h} r={3} />}
+            </g>
+          );
+        })}
+      </g>
       {labelIdx.map((i, k) => (
         <text key={i} x={P.l + (i / (points.length - 1)) * w} y={H - 5} textAnchor={k === 0 ? "start" : k === 2 ? "end" : "middle"} className="axis">{shortDay(points[i].date)}</text>
       ))}
@@ -84,6 +97,7 @@ export function Columns({ data, unit }: { data: { date: string; n: number }[]; u
         const x = 4 + i * ((W - 8) / data.length), bh = (d.n / max) * H;
         return <g key={d.date}><rect className="col" x={x} y={H - bh} width={Math.max(bw, 2)} height={bh} rx={2}><title>{`${shortDay(d.date)}: ${d.n} ${unit}`}</title></rect></g>;
       })}
+      <text x={4} y={10} className="axis">max {Math.max(...data.map((d) => d.n))}</text>
       <text x={4} y={H + 14} className="axis">{shortDay(data[0].date)}</text>
       <text x={W - 4} y={H + 14} textAnchor="end" className="axis">{shortDay(data[data.length - 1].date)}</text>
     </svg>
@@ -100,7 +114,7 @@ export function Funnel({ steps }: { steps: { label: string; n: number }[] }) {
           <span className="hl">{s.label}</span>
           <div className="hline">
             <div className="htrack"><div className="hbar k1" style={{ width: `${(s.n / top) * 100}%` }} /></div>
-            <span className="hv num">{s.n}</span>
+            <span className="hv num">{s.n} <em>{Math.round((s.n / top) * 100)}%</em></span>
           </div>
         </div>
       ))}
