@@ -584,13 +584,13 @@ export default function Count() {
     api.choosePerson(mid, rank).then(() => { if (!sessionRef.current) toast.success("Person saved"); setPeopleKey((k) => k + 1); advance(mid, "chosen"); })
       .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
   }, [whoFor, whoBusy, toast, focusStage, advance]);
-  const clickPerson = useCallback((x: number, y: number) => {
+  const clickPerson = useCallback((x: number, y: number, corner?: { x: number; y: number }) => {
     if (whoFor === null || whoBusy) return;
     const mid = whoFor, wm = lookupRef.current.get(mid);
     const t = wm && wm.video_id !== id ? fol.timeOf(wm.video_id) : vref.current?.currentTime ?? wm?.time_s ?? 0; // the time of the camera that was clicked
 
     setWhoClick(false); setWhoBusy(true);
-    api.pickPersonAt(mid, x, y, t).then(() => { manualFor.current = mid; setWhoState({ state: "running", confident: null, candidates: [], person: null }); })
+    api.pickPersonAt(mid, x, y, t, corner).then(() => { manualFor.current = mid; setWhoState({ state: "running", confident: null, candidates: [], person: null }); })
       .catch(toast.error).finally(() => { setWhoBusy(false); setTimeout(focusStage, 0); });
   }, [whoFor, whoBusy, toast, focusStage, id, fol]);
   useEffect(() => { // the clicked person was saved (or could not be): carry on like after any other choice
@@ -650,7 +650,7 @@ export default function Count() {
   const waitingMarks = useMemo(() => marks.filter((m) => m.id > 0 && !cropByMark.has(m.id) && !needSet.has(m.id) && !runSet.has(m.id) && !emptySet.has(m.id)).length, [marks, cropByMark, needSet, runSet, emptySet]);
   const reviewIds = useMemo(() => items.map((i) => i.id), [items]);
   const reviewProgress = sessionProgress(session?.handled.length ?? 0, reviewIds.filter((id0) => !session?.handled.includes(id0)).length);
-  const reviewNoteText = whoClick ? "Click where the person is on the video." : whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…";
+  const reviewNoteText = whoClick ? "Click the person on the video, or drag a box round them." : whoState ? (personNote(whoState.state, whoState.confident, whoState.candidates.length) || (whoState.state === "chosen" ? "Saved. Click another person to change it." : "")) : "Looking for the person…";
   /** The other cameras' tiles: green boxes of their saved people, and the review when the mark being decided is theirs. */
   const tilePeople = (f: Video): TilePeople | undefined => {
     const reviewing = whoFor !== null && whoVideo === f.id;

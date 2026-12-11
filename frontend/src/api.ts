@@ -226,7 +226,7 @@ export const api = {
   videoPeople: (vid: number, session = false) => req<VideoPeople>(`/videos/${vid}/people${session ? "?scope=session" : ""}`),
   person: (markId: number) => req<PersonState>(`/marks/${markId}/person`),
   detectPerson: (markId: number) => req<PersonState>(`/marks/${markId}/person/detect`, { method: "POST" }),
-  pickPersonAt: (markId: number, x: number, y: number, t: number) => req<PersonState>(`/marks/${markId}/person/manual`, { method: "PUT", body: body({ x, y, t }) }),
+  pickPersonAt: (markId: number, x: number, y: number, t: number, corner?: { x: number; y: number }) => req<PersonState>(`/marks/${markId}/person/manual`, { method: "PUT", body: body(corner ? { x, y, t, x2: corner.x, y2: corner.y } : { x, y, t }) }),
   choosePerson: (markId: number, rank: number) => req<PersonState>(`/marks/${markId}/person`, { method: "PUT", body: body({ rank }) }),
   personModels: () => req<{ models: { name: string; available: boolean }[]; default: string }>("/person-models"),
   identifyAll: (vid: number) => req<{ queued: number }>(`/videos/${vid}/people/detect-all`, { method: "POST" }),

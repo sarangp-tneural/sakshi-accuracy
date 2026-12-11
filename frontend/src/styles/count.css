@@ -271,3 +271,5 @@
 .role-name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .role select { padding: 0 2px; font-size: var(--fs-xs); border: none; background: transparent; color: inherit; }
 .role-in { border-color: var(--in, #6ea8fe); } .role-out { border-color: var(--out, #fb923c); }
+
+.rubber { position: absolute; z-index: 7; pointer-events: none; border: 2.5px dashed #00ff6a; background: rgba(0, 255, 106, .12); border-radius: 3px; }

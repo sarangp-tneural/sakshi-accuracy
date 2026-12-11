@@ -84,7 +84,7 @@ export default function PersonOverlay({ box, videoRef, people, review, note, bus
             <g key={c.rank} ref={(el) => { cands.current[c.rank] = el; }} className="pbox cand"
               transform={`translate(${b[0] * box.w},${b[1] * box.h})`}>
               <rect data-ui rx={3} width={Math.max(2, (b[2] - b[0]) * box.w)} height={Math.max(2, (b[3] - b[1]) * box.h)} stroke={color}
-                className="pbox-hit" role="button" aria-label={`Choose person ${c.rank}`} onClick={() => !busy && onChoose(c.rank)} />
+                className="pbox-hit" style={clicking ? { pointerEvents: "none" } : undefined} /* while the reviewer clicks the person themselves, the suggested boxes must let the click through to the video */ role="button" aria-label={`Choose person ${c.rank}`} onClick={() => !busy && onChoose(c.rank)} />
               <g className="pbox-tag" style={{ pointerEvents: "none" }}>
                 <rect x={0} y={-28} width={28} height={28} rx={6} style={{ fill: color, stroke: "#fff", strokeWidth: 2.5 }} /> {/* inline style: the box CSS would make a plain fill transparent */}
                 <text x={14} y={-7} textAnchor="middle" fill="#000" className="pbox-num">{c.rank}</text>
@@ -101,7 +101,7 @@ export default function PersonOverlay({ box, videoRef, people, review, note, bus
       {review && (
         <div className="pickbanner person-banner" role="status" data-ui>
           <span>👤 {progress && <b>{progress} · </b>}{note}</span>
-          <Button size="sm" disabled={busy} variant={clicking ? "primary" : undefined} onClick={onClickPerson} title="Click the person on the video yourself (C)">{clicking ? "Click them on the video…" : "Click the person"}</Button>
+          <Button size="sm" disabled={busy} variant={clicking ? "primary" : undefined} onClick={onClickPerson} title="Click the person on the video yourself (C)">{clicking ? "Click or drag a box on the video…" : "Click / draw a box"}</Button>
           <Button size="sm" disabled={busy} onClick={onNone}>None of these</Button>
           {onSkip && <Button size="sm" disabled={busy} onClick={onSkip}>Skip</Button>}
           <Button size="sm" variant="ghost" onClick={onCancel}>{progress ? "Stop (Esc)" : "Cancel (Esc)"}</Button>

@@ -79,7 +79,7 @@ def test_pin_goes_first_and_blocks_confidence_when_it_disagrees():
     assert cands[0].track == 1 and confident
 
 
-def test_pinned_track_prefers_the_smaller_box_in_front():
+def test_pinned_track_prefers_the_box_centred_on_the_click():
     s = [(0.0, [(1, (0, 0, 100, 100)), (2, (40, 40, 60, 60))])]
     assert pinned_track(s, 0.0, (50, 50)) == 2 and pinned_track(s, 0.0, (5, 5)) == 1 and pinned_track(s, 0.0, (500, 5)) is None
     assert pinned_track([], 0.0, (1, 1)) is None and pinned_track(s, 0.0, None) is None
@@ -128,3 +128,14 @@ def test_two_marks_do_not_both_get_the_same_person():
     assert assign_marks([[], a], ["in", "in"]) == [[], a] and assign_marks([a], ["in"]) == [a]
     ra, rb = assign_marks([[c(1)], [c(1), c(2)]], ["in", "in"])
     assert [x.track for x in ra] == [1] and sorted(x.track for x in rb) == [1, 2]
+
+
+def test_pinned_track_picks_the_person_behind_when_the_click_is_on_their_side():
+    # person 2 stands in front, covering the right part of person 1's box; a click on person 1's visible left side is person 1
+    s = [(0.0, [(1, (0, 0, 100, 200)), (2, (50, 40, 110, 200))])]
+    assert pinned_track(s, 0.0, (55, 60)) == 1 and pinned_track(s, 0.0, (85, 120)) == 2
+
+
+def test_drawn_box_is_ordered_from_any_two_corners():
+    from app.vision.pick_at import drawn_box
+    assert drawn_box((50, 80), (10, 20)) == (10, 20, 50, 80)

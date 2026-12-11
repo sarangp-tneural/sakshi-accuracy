@@ -312,14 +312,14 @@ def detect_person(mark_id: int) -> None:
 
 
 @celery.task
-def pick_person_at(mark_id: int, x: float, y: float, t: float) -> None:
+def pick_person_at(mark_id: int, x: float, y: float, t: float, x2: float | None = None, y2: float | None = None) -> None:
     """The reviewer clicked the person themselves (x, y: 0..1 on the picture at time t). Find the detector's box under the click, or
     make a person-sized box round it, and save it as the person behind the mark. A failure never touches the mark or the video."""
     from .vision.frames import probe_size, read_window
     from .vision.pipeline import Found, norm_box
     from .vision.pick import Candidate
     from .vision.crops import crop_jpeg
-    from .vision.pick_at import box_at_click
+    from .vision.pick_at import box_at_click, drawn_box
 
     if not control.person_running(mark_id):
         return
@@ -339,7 +339,10 @@ def pick_person_at(mark_id: int, x: float, y: float, t: float) -> None:
         if not frames:
             raise RuntimeError("could not read the video at that moment")
         ft, frame = min(frames, key=lambda tf: abs(tf[0] - t))
-        box = box_at_click(get_detector(model), frame, (x * w, y * h))
+        if x2 is not None and y2 is not None:  # the reviewer drew the box themselves: use it as it is
+            box = drawn_box((x * w, y * h), (x2 * w, y2 * h))
+        else:
+            box = box_at_click(get_detector(model), frame, (x * w, y * h))
         cand = Candidate(1, "manual", ft, float("inf"), box, [(ft, box)])
         found = Found([cand], False, [crop_jpeg(frame, box)], w, h)
         person_store.write_candidates(v.id, mark_id, found)

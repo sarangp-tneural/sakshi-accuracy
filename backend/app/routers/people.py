@@ -182,7 +182,7 @@ def choose_by_click(mark_id: int, body: PersonClickIn, db: Session = Depends(get
     if control.person_running(m.id):
         raise HTTPException(409, "Still looking; try again in a moment")
     control.person_start(m.id)
-    worker.pick_person_at.delay(m.id, body.x, body.y, body.t)
+    worker.pick_person_at.delay(m.id, body.x, body.y, body.t, body.x2, body.y2)
     return PersonStateOut(state="running")
 
 

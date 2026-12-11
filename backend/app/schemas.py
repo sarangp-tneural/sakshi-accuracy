@@ -496,6 +496,9 @@ class PersonClickIn(BaseModel):
     x: float = Field(ge=0, le=1)  # where the reviewer clicked, 0..1 across the picture
     y: float = Field(ge=0, le=1)
     t: float = Field(ge=0)  # the video time of the picture they clicked on, seconds
+    # set when the reviewer drew a box round the person instead of clicking (the opposite corner, 0..1): x,y is then one corner
+    x2: float | None = Field(default=None, ge=0, le=1)
+    y2: float | None = Field(default=None, ge=0, le=1)
 
 
 class MarkingsFileType(BaseModel):

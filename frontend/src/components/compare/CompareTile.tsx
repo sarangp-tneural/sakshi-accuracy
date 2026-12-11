@@ -22,7 +22,7 @@ export interface TilePeople {
   mark?: { label: string; color: string; icon: string; time: string } | null;
   progress?: string; hint?: string;
   onChoose: (rank: number) => void; onNone: () => void; onClickPerson: () => void; onCancel: () => void; onSkip?: () => void;
-  onPick: (x: number, y: number) => void; // the click on the picture while "Click the person" is on
+  onPick: (x: number, y: number, corner?: { x: number; y: number }) => void; // the click (or, with corner, the box dragged out) on the picture while "Click the person" is on
 }
 
 const NOOP = () => {};
@@ -31,6 +31,9 @@ const NOOP = () => {};
 function TileVideo({ video: v, register, onTogglePlay, showRoi, people }: { video: Video; register: (el: HTMLVideoElement | null) => void; onTogglePlay: () => void; showRoi?: boolean; people?: TilePeople }) {
   const box = useRef<HTMLDivElement>(null);
   const el = useRef<HTMLVideoElement | null>(null);
+  const [rubber, setRubber] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null); // the box being drawn, in pixels of the tile
+  const dragFrom = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const justDrew = useRef(false); // the click the browser sends after a drag must not count as a second pick
   const [size, setSize] = useState({ w: 0, h: 0, vw: 0, vh: 0 });
   const measure = useCallback(() => {
     const b = box.current, e = el.current;
@@ -46,8 +49,25 @@ function TileVideo({ video: v, register, onTogglePlay, showRoi, people }: { vide
   return (
     <div className="cmp-stage" ref={box}>
       <video ref={setRef} src={streamUrl(v.id)} preload="auto" playsInline muted onLoadedMetadata={measure}
-        style={people?.clicking ? { cursor: "crosshair" } : undefined}
+        style={people?.clicking ? { cursor: "crosshair", touchAction: "none" } : undefined}
+        onPointerDown={(e) => { if (people?.clicking && e.button === 0) { const r = e.currentTarget.getBoundingClientRect(); dragFrom.current = { x: e.clientX - r.left, y: e.clientY - r.top, moved: false }; e.currentTarget.setPointerCapture(e.pointerId); } }}
+        onPointerMove={(e) => {
+          const d = dragFrom.current; if (!d) return;
+          const r = e.currentTarget.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+          if (!d.moved && Math.hypot(x - d.x, y - d.y) > 5) d.moved = true;
+          if (d.moved) setRubber({ x1: d.x, y1: d.y, x2: x, y2: y });
+        }}
+        onPointerUp={(e) => {
+          const d = dragFrom.current; dragFrom.current = null; setRubber(null);
+          if (!d || !d.moved || !people?.clicking) return;
+          justDrew.current = true; setTimeout(() => { justDrew.current = false; }, 0);
+          const r = e.currentTarget.getBoundingClientRect(), pic = containRect(size.w, size.h, size.vw, size.vh);
+          const a = stageToNorm(d.x, d.y, pic, IDENTITY), b = stageToNorm(e.clientX - r.left, e.clientY - r.top, pic, IDENTITY);
+          if (a.inside || b.inside) people.onPick(a.x, a.y, { x: b.x, y: b.y });
+        }}
+        onPointerCancel={() => { dragFrom.current = null; setRubber(null); }}
         onClick={(e) => {
+          if (justDrew.current) return;
           if (people?.clicking) { // "Click the person": where on the picture (not on the black bars)
             const r = e.currentTarget.getBoundingClientRect();
             const p = stageToNorm(e.clientX - r.left, e.clientY - r.top, containRect(size.w, size.h, size.vw, size.vh), IDENTITY);
@@ -56,6 +76,7 @@ function TileVideo({ video: v, register, onTogglePlay, showRoi, people }: { vide
           }
           onTogglePlay();
         }} />
+      {rubber && <div className="rubber" style={{ left: Math.min(rubber.x1, rubber.x2), top: Math.min(rubber.y1, rubber.y2), width: Math.abs(rubber.x2 - rubber.x1), height: Math.abs(rubber.y2 - rubber.y1) }} />}
       {size.vw > 0 && showRoi && v.roi && <RoiOverlay roi={v.roi} readOnly onChange={NOOP} box={containRect(size.w, size.h, size.vw, size.vh)} />}
       {size.vw > 0 && lines.length > 0 && (
         <LinesOverlay lines={lines} editing={false} selectedId={null} onSelect={NOOP} onChange={NOOP} box={containRect(size.w, size.h, size.vw, size.vh)} />

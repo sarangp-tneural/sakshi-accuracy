@@ -57,12 +57,15 @@ def nearest_ranking(samples: list[Sample], t: float, p1: Point, p2: Point, half:
 
 
 def pinned_track(samples: list[Sample], t: float, pin: Point | None) -> int | None:
-    """Which tracked person is under the reviewer's pin at time t? (the smallest box containing it, i.e. the one in front)"""
+    """Which tracked person is under the reviewer's pin at time t? Of the boxes containing it, the one whose centre is nearest the pin:
+    a person standing behind another sits mostly inside the front box, and the smallest-box rule would always give the front one."""
     if not samples or pin is None:
         return None
     near = min(samples, key=lambda s: abs(s[0] - t))
     hits = [(tid, b) for tid, b in near[1] if contains(b, pin)]
-    return min(hits, key=lambda h: area(h[1]))[0] if hits else None
+    def off(b: Box) -> float:  # distance to the box centre, in box widths/heights so big and small boxes compare fairly
+        return (((pin[0] - (b[0] + b[2]) / 2) / max(1.0, b[2] - b[0])) ** 2 + ((pin[1] - (b[1] + b[3]) / 2) / max(1.0, b[3] - b[1])) ** 2)
+    return min(hits, key=lambda h: (off(h[1]), area(h[1])))[0] if hits else None
 
 
 def _candidate(samples: list[Sample], track: int, reason: str, at: float, dist: float) -> Candidate:

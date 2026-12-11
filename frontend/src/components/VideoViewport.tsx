@@ -33,7 +33,7 @@ interface Props {
   selectedLineId: string | null;
   onSelectLine: (id: string | null) => void;
   onLinesChange: (lines: VirtualLine[]) => void;
-  onPick: (x: number, y: number) => void;
+  onPick: (x: number, y: number, corner?: { x: number; y: number }) => void; // a click, or (with corner) a box dragged out in pick mode
   people: PersonBoxData[]; // saved people followed by a box while the playhead is near their mark (empty = off)
   review: { markId: number; candidates: PersonCandidate[] } | null; // numbered boxes to click, while choosing the person for a mark
   reviewNote: string;
@@ -69,6 +69,7 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
     setLayout((o) => (o.w === st.clientWidth && o.h === st.clientHeight && o.vw === (v?.videoWidth ?? 0) && o.vh === (v?.videoHeight ?? 0)
       ? o : { w: st.clientWidth, h: st.clientHeight, vw: v?.videoWidth ?? 0, vh: v?.videoHeight ?? 0 }));
   }, [stageRef, videoRef]);
+  const [rubber, setRubber] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null); // the box being drawn, stage pixels
   const drag = useRef<{ x: number; y: number; sx: number; sy: number; moved: boolean } | null>(null);
   const live = useRef({ points, selectedId, showPoints, pickMode, onPick, onToggle, fps });
   live.current = { points, selectedId, showPoints, pickMode, onPick, onToggle, fps };
@@ -160,6 +161,11 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
   const onMove = (e: React.PointerEvent) => {
     const d = drag.current; if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > DRAG_PX) d.moved = true;
+    if (d.moved && live.current.pickMode) { // in pick mode a drag draws a box round the person (it does not pan)
+      const r = e.currentTarget.getBoundingClientRect();
+      setRubber({ x1: d.sx - r.left, y1: d.sy - r.top, x2: e.clientX - r.left, y2: e.clientY - r.top });
+      return;
+    }
     if (d.moved && trRef.current.scale > 1) {
       const r = e.currentTarget.getBoundingClientRect();
       const dx = e.clientX - d.x, dy = e.clientY - d.y;
@@ -169,8 +175,15 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
   };
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current; drag.current = null;
-    if (!d || d.moved) return;
+    setRubber(null);
     const L = live.current;
+    if (d && d.moved && L.pickMode) {
+      const r = e.currentTarget.getBoundingClientRect();
+      const a = stageToNorm(d.sx - r.left, d.sy - r.top, picture(), trRef.current), b = stageToNorm(e.clientX - r.left, e.clientY - r.top, picture(), trRef.current);
+      if (a.inside || b.inside) L.onPick(a.x, a.y, { x: b.x, y: b.y }); // corners are clamped to the picture
+      return;
+    }
+    if (!d || d.moved) return;
     if (L.pickMode) {
       const r = e.currentTarget.getBoundingClientRect();
       const p = stageToNorm(e.clientX - r.left, e.clientY - r.top, picture(), trRef.current);
@@ -239,7 +252,7 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
 
   return (
     <div className={`stage ${pickMode ? "picking" : editLines || editRoi ? "linedit" : tr.scale > 1 ? "zoomed" : ""}`} ref={stageRef} tabIndex={-1} aria-label="Video player"
-      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; }}>
+      onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setRubber(null); }}>
       <div className="vlayer" style={{ transform: `translate(${tr.tx}px, ${tr.ty}px) scale(${tr.scale})` }}>
         <video ref={videoRef} src={src} preload="auto" playsInline muted={muted}
           onLoadedMetadata={(e) => { onLoadedMetadata(e.currentTarget); dirty.current = true; syncLayout(); }} onSeeked={finishSeek} onPlay={onPlay} onPause={onPause} />
@@ -255,7 +268,8 @@ const VideoViewport = forwardRef<ViewportHandle, Props>(function VideoViewport(
           progress={reviewProgress} hint={reviewHint} onSkip={onSkipPerson} />
       )}
       {layout.vw > 0 && editRoi && <RoiOverlay roi={roi} onChange={onRoiChange} box={overlayRect(containRect(layout.w, layout.h, layout.vw, layout.vh), tr)} />}
-      {pickMode && !review && <div className="pickbanner" role="status">📍 Click where this person is · Esc to cancel</div>}
+      {pickMode && !review && <div className="pickbanner" role="status">📍 Click where this person is, or drag a box round them · Esc to cancel</div>}
+      {rubber && <div className="rubber" style={{ left: Math.min(rubber.x1, rubber.x2), top: Math.min(rubber.y1, rubber.y2), width: Math.abs(rubber.x2 - rubber.x1), height: Math.abs(rubber.y2 - rubber.y1) }} />}
       {tr.scale > 1 && (
         <div className="zoombadge" data-ui>
           <span className="num">{tr.scale.toFixed(1)}×</span>

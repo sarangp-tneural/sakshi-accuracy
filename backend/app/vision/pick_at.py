@@ -18,3 +18,8 @@ def box_at_click(detector: Detector, frame, click: Point) -> Box:
     if hits:
         return min(hits, key=area)
     return default_box(click, frame.shape[1], frame.shape[0])
+
+
+def drawn_box(a: Point, b: Point) -> Box:
+    """The box the reviewer dragged out, from any two opposite corners."""
+    return (min(a[0], b[0]), min(a[1], b[1]), max(a[0], b[0]), max(a[1], b[1]))
