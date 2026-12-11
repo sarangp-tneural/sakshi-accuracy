@@ -135,3 +135,13 @@ def test_in_side_survives_markings_export_and_import(client, auth):
     r = client.post(f"/api/videos/{b}/marks/import", json={"mode": "replace", "data": data}, headers=auth)
     assert r.status_code == 200
     assert client.get(f"/api/videos/{b}", headers=auth).json()["lines"][0]["in_side"] == "left"
+
+
+def test_zip_entry_keeps_the_files_real_date(tmp_path):
+    import os, zipfile, io
+    from app.routers import export
+    f = tmp_path / "v.mp4"
+    f.write_bytes(b"x" * 10)
+    os.utime(f, (1700000000, 1700000000))
+    z = zipfile.ZipFile(io.BytesIO(b"".join(export._zip_stream(f, "v.mp4", "{}"))))
+    assert z.getinfo("v.mp4").date_time[0] == 2023

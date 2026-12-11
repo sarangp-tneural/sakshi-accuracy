@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import time
 import zipfile
 from pathlib import Path
 
@@ -159,7 +160,10 @@ def _zip_stream(path: Path, name: str, markings: str):
     with zipfile.ZipFile(sink, "w", zipfile.ZIP_STORED) as zf:  # the video is already compressed
         zf.writestr("markings.json", markings)
         yield sink.drain()
-        with zf.open(name, "w", force_zip64=True) as dst, open(path, "rb") as src:
+        # a bare name would stamp the entry 1980-01-01: give it the file's real modified time instead
+        info = zipfile.ZipInfo(name, date_time=time.localtime(max(path.stat().st_mtime, 315532800))[:6])
+        info.compress_type = zipfile.ZIP_STORED
+        with zf.open(info, "w", force_zip64=True) as dst, open(path, "rb") as src:
             while chunk := src.read(1024 * 1024):
                 dst.write(chunk)
                 yield sink.drain()

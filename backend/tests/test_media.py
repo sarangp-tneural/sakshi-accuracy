@@ -151,3 +151,28 @@ def test_probe_stream_reads_the_format_and_never_raises(tmp_path):
     bad = tmp_path / "bad.mp4"
     bad.write_bytes(b"p")
     assert media.probe_stream(bad) is None and media.probe_stream(tmp_path / "missing.mp4") is None
+
+
+def _box(kind: bytes, payload: bytes = b"") -> bytes:
+    return (8 + len(payload)).to_bytes(4, "big") + kind + payload
+
+
+def test_web_ready_mp4_needs_moov_before_mdat_and_no_fragments(tmp_path):
+    ok, tail, frag = tmp_path / "a.mp4", tmp_path / "b.mp4", tmp_path / "c.mp4"
+    ok.write_bytes(_box(b"ftyp", b"x" * 8) + _box(b"moov", b"y" * 20) + _box(b"mdat", b"z" * 50))
+    tail.write_bytes(_box(b"ftyp") + _box(b"mdat", b"z" * 50) + _box(b"moov", b"y"))
+    frag.write_bytes(_box(b"ftyp") + _box(b"moov") + _box(b"moof") + _box(b"mdat"))
+    assert media.is_web_ready_mp4(ok) and not media.is_web_ready_mp4(tail) and not media.is_web_ready_mp4(frag)
+
+
+def test_original_is_reused_only_when_nothing_would_change(tmp_path, monkeypatch):
+    src = tmp_path / "a.mp4"
+    monkeypatch.setattr(media, "is_web_ready_mp4", lambda p: True)
+    base = dict(vcodec="h264", acodec="aac", container="mov,mp4,m4a", keep_format=True, width=1920, height=1080, max_keyframe_gap_s=9.0)
+    assert media.can_use_original(src, base)
+    assert not media.can_use_original(src, {**base, "vcodec": "hevc"})
+    assert not media.can_use_original(src, {**base, "acodec": "ac3"})
+    assert not media.can_use_original(src, {**base, "keep_format": False})  # big, sparse keyframes: it gets re-encoded
+    assert media.can_use_original(src, {**base, "keep_format": False, "max_keyframe_gap_s": 1.0})
+    monkeypatch.setattr(media, "is_web_ready_mp4", lambda p: False)  # e.g. a fragmented recording
+    assert not media.can_use_original(src, base)

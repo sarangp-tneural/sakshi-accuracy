@@ -71,7 +71,11 @@ def _finish_media(db, v: Video, src: Path) -> str | None:
         v.duration_s, v.fps = info["duration_s"], info["fps"]
         v.width, v.height, v.vcodec = info.get("width"), info.get("height"), info.get("vcodec")
         playback = video_dir(v.id) / "playback.mp4"
-        how = media.make_playback(src, playback, info)
+        if media.can_use_original(src, info):  # nothing to convert: play the original itself, no second copy on disk
+            playback.unlink(missing_ok=True)
+            playback, how = src, "ready"
+        else:
+            how = media.make_playback(src, playback, info)
         v.playback_path = str(playback)
         v.playback_size = _size(playback)
         out = media.probe_stream(playback) or {}

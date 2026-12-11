@@ -82,6 +82,7 @@ def probe(path: Path) -> dict:
         "width": v.get("width"),
         "height": v.get("height"),
         "container": data.get("format", {}).get("format_name", ""),
+        "acodec": next((st.get("codec_name") for st in data.get("streams", []) if st.get("codec_type") == "audio"), None),
         "max_keyframe_gap_s": probe_keyframe_gap(path),
     }
 
@@ -118,6 +119,47 @@ def build_playback_cmd(src: Path, dest: Path, info: dict) -> list[str]:
     return ["ffmpeg", "-y", "-nostdin", "-i", str(src), "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
             "-vf", PLAYBACK_SCALE, "-pix_fmt", "yuv420p", "-g", gop, "-keyint_min", gop, "-sc_threshold", "0",
             "-c:a", "aac", "-movflags", "+faststart", str(dest)]
+
+
+def is_web_ready_mp4(path: Path) -> bool:
+    """A plain (not fragmented) MP4 whose index (moov) comes before the picture data (mdat), so a browser can play and seek it
+    straight away. Reads only the top-level box headers. Recordings (fragmented MP4) and "moov at the end" files are not."""
+    try:
+        with path.open("rb") as f:
+            seen_moov = False
+            while True:
+                head = f.read(8)
+                if len(head) < 8:
+                    return False
+                size, kind = int.from_bytes(head[:4], "big"), head[4:8]
+                if kind == b"moof":
+                    return False
+                if kind == b"moov":
+                    seen_moov = True
+                elif kind == b"mdat":
+                    return seen_moov
+                header = 8
+                if size == 1:
+                    size, header = int.from_bytes(f.read(8), "big"), 16
+                if size < header:  # 0 = "to the end of the file", anything else is broken
+                    return False
+                f.seek(size - header, 1)
+    except OSError:
+        return False
+
+
+def can_use_original(src: Path, info: dict) -> bool:
+    """True when the playable copy would be the original byte for byte in effect (nothing converted, nothing re-tagged), so the
+    original can be played directly and no second file is needed."""
+    if info.get("vcodec") != "h264" or info.get("acodec") not in (None, "aac"):
+        return False
+    if not keeps_format(src, info):
+        return False
+    if not info.get("keep_format"):
+        gap = info.get("max_keyframe_gap_s")
+        if not ((gap is not None and gap <= MAX_KEYFRAME_GAP_S) or is_small(info)):
+            return False
+    return is_web_ready_mp4(src)
 
 
 def playback_timeout_s(duration_s: float | None) -> float:

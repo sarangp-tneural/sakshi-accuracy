@@ -93,7 +93,9 @@ def build_ffmpeg_cmd(url: str, minutes: int, out: Path) -> list[str]:
     return [
         "ffmpeg", "-y", "-nostdin", "-loglevel", "error",
         "-rtsp_transport", "tcp", "-timeout", str(settings.rtsp_io_timeout_s * 1_000_000), "-i", url,
-        "-t", str(minutes * 60), "-c", "copy", "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov",
+        "-t", str(minutes * 60), "-c", "copy", "-f", "mp4",
+        "-metadata", "creation_time=" + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000000Z"),  # else players show no date
+        "-movflags", "+frag_keyframe+empty_moov",
         str(out),
     ]
 
