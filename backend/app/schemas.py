@@ -683,3 +683,74 @@ class CleanPreviewOut(BaseModel):
     days: int | None
     items: list[StorageVideoOut]
     total_bytes: int
+
+
+# ---- Admin panel ----
+
+class AdminUserOut(BaseModel):
+    id: int
+    email: str
+    created_at: datetime
+    projects: int
+    videos: int
+    recording: int  # videos being recorded (or connecting) right now
+    bytes: int  # what their video files take
+    last_activity_at: datetime | None
+
+
+class AdminOverviewOut(BaseModel):
+    users: list[AdminUserOut]
+    projects: int
+    videos: int
+    recording: int
+    bytes: int  # all video files of all users
+    total_bytes: int  # the disk the data folder is on
+    used_bytes: int
+    free_bytes: int
+    low: bool
+    admin_email: str
+
+
+class AdminProjectOut(BaseModel):
+    id: int
+    name: str
+    created_at: datetime
+    videos: int
+    recording: int
+    marks: int
+    bytes: int
+    last_activity_at: datetime | None
+
+
+class AdminVideoOut(BaseModel):
+    id: int
+    name: str
+    source: str
+    status: str
+    stalled: bool = False  # the row says recording but nothing is recording it
+    recorded_at: datetime
+    duration_s: float | None
+    bytes: int
+    files_removed: bool
+    marks: int
+    camera_name: str | None
+    user_email: str
+    project_id: int
+    project_name: str
+
+
+class AdminVideosOut(BaseModel):
+    items: list[AdminVideoOut]
+    total: int
+    page: int
+    page_size: int
+
+
+class AdminUserIn(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=200)
+
+
+class AdminUserPatch(BaseModel):
+    email: EmailStr | None = None
+    password: str | None = Field(default=None, min_length=8, max_length=200)

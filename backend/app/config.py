@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6390/0"
     secret_key: str = "dev-secret-change-me-please-0123456789"
     jwt_expire_hours: int = 24 * 7
+    # the admin panel's own login (not a row in the users table); the panel is off while either is empty
+    admin_email: str = ""
+    admin_password: str = ""
     data_dir: Path = ROOT / "data"
     max_upload_bytes: int = 4 * 1024**3
     max_rtsp_minutes: int = 120

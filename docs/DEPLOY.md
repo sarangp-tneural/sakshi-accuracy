@@ -96,6 +96,13 @@ cd /opt/sakshi-verify
 uv run --project backend python scripts/create_user.py you@example.com 'strong-password'
 ```
 
+**Admin panel (optional).** To see every user, their projects, what is recording and to delete files or manage users, add to `.env`:
+```
+ADMIN_EMAIL=admin@your-company.com
+ADMIN_PASSWORD=a-long-password
+```
+and restart `sakshi-api`. Log in on the normal login page with those; you get the Admin page only (this login is not a user and cannot open anyone's projects). Leave either empty to switch the panel off.
+
 ### 11. systemd services
 Confirm uv's path with `which uv` (expected `/home/sarang/.local/bin/uv`). Files in `/etc` need `sudo tee`; a plain `>` redirect fails.
 

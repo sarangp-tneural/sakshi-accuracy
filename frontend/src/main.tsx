@@ -8,6 +8,7 @@ import "./styles/base.css";
 import "./styles/count.css";
 import "./styles/dashboard.css";
 import "./styles/storage.css";
+import "./styles/admin.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

@@ -126,7 +126,11 @@ def project_evaluation(project_id: int, db: Session = Depends(get_db), user: Use
 @router.delete("/{project_id}", status_code=204)
 def delete_project(project_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Remove a project with its videos, marks, results and cameras. Refused while something is still recording."""
-    p = get_project(db, user, project_id)
+    delete_project_row(db, get_project(db, user, project_id))
+
+
+def delete_project_row(db: Session, p: Project) -> None:
+    """The deletion itself (also used by the admin panel): 409 while a recording of the project is really running."""
     videos = list(db.scalars(select(Video).where(Video.project_id == p.id)).all())
     active = [v.id for v in videos if v.status in ("connecting", "recording")]
     if active:

@@ -222,7 +222,10 @@ def rtsp_preview(project_id: int, body: RtspPreviewIn, db: Session = Depends(get
 @router.post("/videos/{video_id}/stop", response_model=VideoOut)
 def stop_recording(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Ask the worker to stop an RTSP recording now (or cancel its attempt to connect). The video recorded so far is kept."""
-    v = get_video(db, user, video_id)
+    return stop_video(db, get_video(db, user, video_id))
+
+
+def stop_video(db: Session, v: Video) -> Video:
     if v.status not in ACTIVE:
         raise HTTPException(409, "This video is not recording")
     control.request_stop(v.id)
@@ -392,12 +395,17 @@ def remove_video_file(video_id: int, db: Session = Depends(get_db), user: User =
 
 @router.delete("/videos/{video_id}", status_code=204)
 def delete_video(video_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    v = get_video(db, user, video_id)
+    delete_video_row(db, get_video(db, user, video_id))
+
+
+def delete_video_row(db: Session, v: Video) -> None:
+    """The deletion itself (also used by the admin panel): 409 while the video is really being recorded."""
     if v.status in ACTIVE:
         live = liveness.live_among([v.id], worker.celery)
         if live is None or v.id in live:
             raise HTTPException(409, "Cannot delete while recording. Stop it first.")
         control.clear_stop(v.id)  # a recording row nothing is recording any more can be removed
+    vid = v.id
     db.delete(v)
     db.commit()
-    shutil.rmtree(settings.data_dir / "videos" / str(video_id), ignore_errors=True)
+    shutil.rmtree(settings.data_dir / "videos" / str(vid), ignore_errors=True)

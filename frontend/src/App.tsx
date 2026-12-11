@@ -8,7 +8,9 @@ import Count from "./pages/Count";
 import Compare from "./pages/Compare";
 import Dashboard from "./pages/Dashboard";
 import Storage from "./pages/Storage";
+import Admin from "./pages/Admin";
 import ErrorBoundary from "./components/ErrorBoundary";
+import { Spinner } from "./components/ui/bits";
 import { ToastProvider } from "./components/ui/Toast";
 
 function Guard({ children }: { children: React.ReactElement }) {
@@ -17,20 +19,33 @@ function Guard({ children }: { children: React.ReactElement }) {
 
 export default function App() {
   const [email, setEmail] = useState("");
+  const [admin, setAdmin] = useState<boolean | null>(null); // null until /auth/me answers
   const authed = !!getToken();
-  useEffect(() => { if (authed) api.me().then((m) => setEmail(m.email)).catch(() => {}); }, [authed]);
+  useEffect(() => { if (authed) api.me().then((m) => { setEmail(m.email); setAdmin(m.is_admin); }).catch(() => setAdmin(false)); }, [authed]);
   return (
     <ToastProvider>
       <ErrorBoundary>
         {getToken() && (
           <header className="topbar">
-            <nav className="topnav" aria-label="Main"><Link to="/" className="brand">Sakshi Verify</Link><NavLink to="/" end className="toplink">Projects</NavLink><NavLink to="/dashboard" className="toplink">Dashboard</NavLink><NavLink to="/storage" className="toplink">Storage &amp; Cleanup</NavLink></nav>
+            <nav className="topnav" aria-label="Main">
+              <Link to={admin ? "/admin" : "/"} className="brand">Sakshi Verify</Link>
+              {admin
+                ? <NavLink to="/admin" className="toplink">Admin</NavLink>
+                : <><NavLink to="/" end className="toplink">Projects</NavLink><NavLink to="/dashboard" className="toplink">Dashboard</NavLink><NavLink to="/storage" className="toplink">Storage &amp; Cleanup</NavLink></>}
+            </nav>
             <div className="profile">
               {email && <span className="profile-email" title={email}>{email}</span>}
               <button className="btn sm" onClick={() => { setToken(null); location.href = "/login"; }}>Log out</button>
             </div>
           </header>
         )}
+        {authed && admin === null ? <main className="page"><Spinner /></main> : admin ? (
+          <Routes>
+            <Route path="/admin" element={<Guard><Admin /></Guard>} />
+            <Route path="/login" element={<Login />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
+        ) : (
         <Routes>
           <Route path="/login" element={<Login />} />
           <Route path="/" element={<Guard><Projects /></Guard>} />
@@ -43,6 +58,7 @@ export default function App() {
           <Route path="/videos/:id" element={<Guard><Count /></Guard>} />
           <Route path="*" element={<Navigate to="/" />} />
         </Routes>
+        )}
       </ErrorBoundary>
     </ToastProvider>
   );

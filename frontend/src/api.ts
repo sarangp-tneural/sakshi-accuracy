@@ -8,6 +8,11 @@ const TOKEN_KEY = "sv_token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
 export const setToken = (t: string | null) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY));
 
+/** The admin login's token has no user behind it, so the user-only calls (settings…) must not be made with it. */
+export const isAdminSession = () => {
+  try { return JSON.parse(atob((getToken() ?? "").split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub === "admin"; } catch { return false; }
+};
+
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
     super(message);
@@ -160,8 +165,25 @@ export interface RemoveFilesResult { freed_bytes: number; removed: number[]; ski
 export interface CleanPreview { days: number | null; items: StorageVideo[]; total_bytes: number }
 export interface UserSettings { reaction_delay_s: number; sound_enabled: boolean; slow_after_jump: boolean; key_bindings: Bindings }
 
+export interface AdminUser { id: number; email: string; created_at: string; projects: number; videos: number; recording: number; bytes: number; last_activity_at: string | null }
+export interface AdminOverview { users: AdminUser[]; projects: number; videos: number; recording: number; bytes: number; total_bytes: number; used_bytes: number; free_bytes: number; low: boolean; admin_email: string }
+export interface AdminProject { id: number; name: string; created_at: string; videos: number; recording: number; marks: number; bytes: number; last_activity_at: string | null }
+export interface AdminVideo { id: number; name: string; source: string; status: Video["status"]; stalled: boolean; recorded_at: string; duration_s: number | null; bytes: number; files_removed: boolean; marks: number; camera_name: string | null; user_email: string; project_id: number; project_name: string }
+export interface AdminVideos { items: AdminVideo[]; total: number; page: number; page_size: number }
+
 export const api = {
-  me: () => req<{ id: number; email: string }>("/auth/me"),
+  me: () => req<{ id: number; email: string; is_admin: boolean }>("/auth/me"),
+  adminOverview: () => req<AdminOverview>("/admin/overview"),
+  adminRecordings: () => req<AdminVideo[]>("/admin/recordings"),
+  adminUserProjects: (id: number) => req<AdminProject[]>(`/admin/users/${id}/projects`),
+  adminProjectVideos: (id: number, page: number) => req<AdminVideos>(`/admin/projects/${id}/videos?page=${page}`),
+  adminStop: (id: number) => req<AdminVideo>(`/admin/videos/${id}/stop`, { method: "POST" }),
+  adminRemoveFiles: (video_ids: number[]) => req<RemoveFilesResult>("/admin/remove-files", { method: "POST", body: body({ video_ids }) }),
+  adminDeleteVideo: (id: number) => req<void>(`/admin/videos/${id}`, { method: "DELETE" }),
+  adminDeleteProject: (id: number) => req<void>(`/admin/projects/${id}`, { method: "DELETE" }),
+  adminCreateUser: (email: string, password: string) => req<AdminUser>("/admin/users", { method: "POST", body: body({ email, password }) }),
+  adminEditUser: (id: number, patch: { email?: string; password?: string }) => req<AdminUser>(`/admin/users/${id}`, { method: "PATCH", body: body(patch) }),
+  adminDeleteUser: (id: number) => req<void>(`/admin/users/${id}`, { method: "DELETE" }),
   login: (email: string, password: string) => req<{ token: string }>("/auth/login", { method: "POST", body: body({ email, password }) }),
   projects: () => req<Project[]>("/projects"),
   updateProject: (id: number, patch: { still_moments?: boolean; keep_format?: boolean; identify_people?: boolean; person_model?: string; bounce_s?: number; cleanup_days?: number }) => req<Project>(`/projects/${id}`, { method: "PATCH", body: body(patch) }),

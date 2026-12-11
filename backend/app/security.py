@@ -1,3 +1,4 @@
+import hmac
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -30,3 +31,24 @@ def decode_token(token: str) -> int | None:
         return int(jwt.decode(token, settings.secret_key, algorithms=["HS256"])["sub"])
     except Exception:
         return None
+
+
+def make_admin_token() -> str:
+    """The admin's token: its subject is not a user id, so decode_token() rejects it and no owner route accepts it."""
+    exp = datetime.now(timezone.utc) + timedelta(hours=settings.jwt_expire_hours)
+    return jwt.encode({"sub": "admin", "exp": exp}, settings.secret_key, algorithm="HS256")
+
+
+def is_admin_token(token: str | None) -> bool:
+    try:
+        return bool(token) and jwt.decode(token, settings.secret_key, algorithms=["HS256"]).get("sub") == "admin" and admin_enabled()
+    except Exception:
+        return False
+
+
+def admin_enabled() -> bool:
+    return bool(settings.admin_email and settings.admin_password)
+
+
+def check_admin_login(email: str, password: str) -> bool:
+    return admin_enabled() and email.lower() == settings.admin_email.lower() and hmac.compare_digest(password.encode(), settings.admin_password.encode())

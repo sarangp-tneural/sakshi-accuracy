@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .models import Camera, Mark, PersonCrop, Project, User, Video
-from .security import decode_token
+from .security import decode_token, is_admin_token
 
 
 def current_user(request: Request, db: Session = Depends(get_db), token: str | None = Query(None)) -> User:
@@ -54,3 +54,14 @@ def get_camera(db: Session, user: User, camera_id: int) -> Camera:
         raise HTTPException(404, "Camera not found")
     get_project(db, user, c.project_id)  # 404 when the project is not the user's
     return c
+
+
+def bearer(request: Request, token: str | None = Query(None)) -> str | None:
+    auth = request.headers.get("authorization", "")
+    return auth[7:] if auth.lower().startswith("bearer ") else token
+
+
+def admin_only(raw: str | None = Depends(bearer)) -> None:
+    """The admin panel's routes: only the admin token from the .env login gets in."""
+    if not is_admin_token(raw):
+        raise HTTPException(403, "Admin only")

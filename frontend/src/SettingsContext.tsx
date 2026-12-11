@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, getToken, type UserSettings } from "./api";
+import { api, getToken, isAdminSession, type UserSettings } from "./api";
 import { DEFAULT_BINDINGS, mergeWithDefaults } from "./keys/registry";
 
 const DEFAULTS: UserSettings = { reaction_delay_s: 0.4, sound_enabled: true, slow_after_jump: false, key_bindings: { ...DEFAULT_BINDINGS } };
@@ -21,7 +21,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   ref.current = settings;
 
   useEffect(() => {
-    if (!getToken()) return;
+    if (!getToken() || isAdminSession()) return;
     api.settings().then((s) => { setSettings({ ...s, key_bindings: mergeWithDefaults(s.key_bindings) }); setLoaded(true); }).catch(() => setLoaded(true));
   }, []);
 
