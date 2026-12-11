@@ -8,7 +8,12 @@ import Count from "./pages/Count";
 import Compare from "./pages/Compare";
 import Dashboard from "./pages/Dashboard";
 import Storage from "./pages/Storage";
-import Admin from "./pages/Admin";
+import AdminLayout from "./pages/admin/AdminLayout";
+import AdminOverview from "./pages/admin/Overview";
+import AdminUsers from "./pages/admin/Users";
+import AdminUser from "./pages/admin/UserPage";
+import AdminProject from "./pages/admin/ProjectPage";
+import AdminVideos from "./pages/admin/AllVideos";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { Spinner } from "./components/ui/bits";
 import { ToastProvider } from "./components/ui/Toast";
@@ -41,7 +46,13 @@ export default function App() {
         )}
         {authed && admin === null ? <main className="page"><Spinner /></main> : admin ? (
           <Routes>
-            <Route path="/admin" element={<Guard><Admin /></Guard>} />
+            <Route path="/admin" element={<Guard><AdminLayout /></Guard>}>
+              <Route index element={<AdminOverview />} />
+              <Route path="users" element={<AdminUsers />} />
+              <Route path="users/:id" element={<AdminUser />} />
+              <Route path="projects/:id" element={<AdminProject />} />
+              <Route path="videos" element={<AdminVideos />} />
+            </Route>
             <Route path="/login" element={<Login />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>

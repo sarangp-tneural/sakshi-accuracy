@@ -72,9 +72,14 @@ def overview(db: Session = Depends(get_db)):
                             low=usage.free < settings.min_free_disk_bytes * 2, admin_email=settings.admin_email)
 
 
+@router.get("/users/{user_id}", response_model=AdminUserOut)
+def get_user(user_id: int, db: Session = Depends(get_db)):
+    return _out(db, _user(db, user_id))
+
+
 @router.get("/users/{user_id}/projects", response_model=list[AdminProjectOut])
 def user_projects(user_id: int, db: Session = Depends(get_db)):
-    _user(db, user_id)
+    owner = _user(db, user_id)
     projects = list(db.scalars(select(Project).where(Project.owner_id == user_id).order_by(Project.created_at.desc())))
     ids = [p.id for p in projects]
     vid = {pid: (n, act, b, last) for pid, n, act, b, last in db.execute(
@@ -84,7 +89,7 @@ def user_projects(user_id: int, db: Session = Depends(get_db)):
     out = []
     for p in projects:
         n, act, b, last = vid.get(p.id, (0, 0, 0, None))
-        out.append(AdminProjectOut(id=p.id, name=p.name, created_at=p.created_at, videos=n, recording=int(act or 0), marks=marks.get(p.id, 0), bytes=int(b or 0),
+        out.append(AdminProjectOut(id=p.id, name=p.name, owner_id=p.owner_id, owner_email=owner.email, created_at=p.created_at, videos=n, recording=int(act or 0), marks=marks.get(p.id, 0), bytes=int(b or 0),
                                    last_activity_at=max([t for t in (p.created_at, last) if t])))
     return out
 
@@ -109,11 +114,11 @@ def _video_items(db: Session, videos: list[Video]) -> list[AdminVideoOut]:
     return out
 
 
-@router.get("/projects/{project_id}/videos", response_model=AdminVideosOut)
-def project_videos(project_id: int, q: str = "", status: Literal["", "ready", "connecting", "recording", "processing", "partial", "failed"] = "",
-                   page: int = Query(1, ge=1), db: Session = Depends(get_db)):
-    _project(db, project_id)
-    base = select(Video).where(Video.project_id == project_id)
+Status = Literal["", "ready", "connecting", "recording", "processing", "partial", "failed"]
+
+
+def _video_page(db: Session, base, q: str, status: str, page: int) -> AdminVideosOut:
+    """One page of videos, newest first, narrowed by name and status."""
     if q.strip():
         base = base.where(Video.name.ilike(f"%{q.strip()}%"))
     if status:
@@ -121,6 +126,27 @@ def project_videos(project_id: int, q: str = "", status: Literal["", "ready", "c
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
     rows = list(db.scalars(base.order_by(recorded.desc(), Video.id.desc()).limit(PAGE).offset((page - 1) * PAGE)))
     return AdminVideosOut(items=_video_items(db, rows), total=total, page=page, page_size=PAGE)
+
+
+@router.get("/projects/{project_id}", response_model=AdminProjectOut)
+def get_project(project_id: int, db: Session = Depends(get_db)):
+    p = _project(db, project_id)
+    return next(x for x in user_projects(p.owner_id, db) if x.id == p.id)
+
+
+@router.get("/projects/{project_id}/videos", response_model=AdminVideosOut)
+def project_videos(project_id: int, q: str = "", status: Status = "", page: int = Query(1, ge=1), db: Session = Depends(get_db)):
+    _project(db, project_id)
+    return _video_page(db, select(Video).where(Video.project_id == project_id), q, status, page)
+
+
+@router.get("/videos", response_model=AdminVideosOut)
+def all_videos(q: str = "", status: Status = "", user_id: int | None = None, page: int = Query(1, ge=1), db: Session = Depends(get_db)):
+    """Every video of every user (or of one user), newest first."""
+    base = select(Video)
+    if user_id is not None:
+        base = base.where(Video.project_id.in_(select(Project.id).where(Project.owner_id == user_id)))
+    return _video_page(db, base, q, status, page)
 
 
 @router.get("/recordings", response_model=list[AdminVideoOut])

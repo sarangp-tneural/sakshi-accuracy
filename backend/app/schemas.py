@@ -714,6 +714,8 @@ class AdminOverviewOut(BaseModel):
 class AdminProjectOut(BaseModel):
     id: int
     name: str
+    owner_id: int = 0
+    owner_email: str = ""
     created_at: datetime
     videos: int
     recording: int

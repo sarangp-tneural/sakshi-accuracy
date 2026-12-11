@@ -146,3 +146,29 @@ def test_delete_user_with_everything(client, auth, adm, monkeypatch):
         assert db.get(User, uid) is None and db.query(Project).count() == 0 and db.query(Video).count() == 0 and db.query(Camera).count() == 0
     assert not (settings.data_dir / "videos" / str(vid)).exists()
     assert client.delete(f"/api/admin/users/{uid}", headers=adm).status_code == 404
+
+
+def test_all_videos_newest_first_and_filters(client, auth, adm):
+    _, a1 = seed(client, auth, name="first")
+    other = make_user("b@x.com")[1]
+    _, b1 = seed(client, other, name="second", status="failed")
+    _, a2 = seed(client, auth, name="third")
+    r = client.get("/api/admin/videos", headers=adm).json()
+    assert r["total"] == 3 and [v["id"] for v in r["items"]] == [a2, b1, a1]
+    assert {v["user_email"] for v in r["items"]} == {"a@x.com", "b@x.com"}
+    assert [v["id"] for v in client.get("/api/admin/videos?status=failed", headers=adm).json()["items"]] == [b1]
+    assert client.get("/api/admin/videos?q=FIR", headers=adm).json()["total"] == 1
+    uid = client.get("/api/admin/overview", headers=adm).json()["users"][1]["id"]  # b@x.com sorts second
+    assert [v["id"] for v in client.get(f"/api/admin/videos?user_id={uid}", headers=adm).json()["items"]] == [b1]
+    assert client.get("/api/admin/videos?status=bogus", headers=adm).status_code == 422
+    assert client.get("/api/admin/videos", headers=auth).status_code == 403
+
+
+def test_single_user_and_project(client, auth, adm):
+    pid, _ = seed(client, auth)
+    uid = client.get("/api/admin/overview", headers=adm).json()["users"][0]["id"]
+    assert client.get(f"/api/admin/users/{uid}", headers=adm).json()["email"] == "a@x.com"
+    assert client.get("/api/admin/users/9999", headers=adm).status_code == 404
+    p = client.get(f"/api/admin/projects/{pid}", headers=adm).json()
+    assert p["id"] == pid and p["videos"] == 1 and p["owner_id"] == uid and p["owner_email"] == "a@x.com"
+    assert client.get("/api/admin/projects/9999", headers=adm).status_code == 404

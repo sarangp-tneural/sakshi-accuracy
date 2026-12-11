@@ -167,16 +167,28 @@ export interface UserSettings { reaction_delay_s: number; sound_enabled: boolean
 
 export interface AdminUser { id: number; email: string; created_at: string; projects: number; videos: number; recording: number; bytes: number; last_activity_at: string | null }
 export interface AdminOverview { users: AdminUser[]; projects: number; videos: number; recording: number; bytes: number; total_bytes: number; used_bytes: number; free_bytes: number; low: boolean; admin_email: string }
-export interface AdminProject { id: number; name: string; created_at: string; videos: number; recording: number; marks: number; bytes: number; last_activity_at: string | null }
+export interface AdminProject { id: number; name: string; owner_id: number; owner_email: string; created_at: string; videos: number; recording: number; marks: number; bytes: number; last_activity_at: string | null }
 export interface AdminVideo { id: number; name: string; source: string; status: Video["status"]; stalled: boolean; recorded_at: string; duration_s: number | null; bytes: number; files_removed: boolean; marks: number; camera_name: string | null; user_email: string; project_id: number; project_name: string }
 export interface AdminVideos { items: AdminVideo[]; total: number; page: number; page_size: number }
+
+export interface AdminVideoFilter { q?: string; status?: string; user_id?: number | null; page: number }
+const adminQuery = (f: AdminVideoFilter) => {
+  const p = new URLSearchParams({ page: String(f.page) });
+  if (f.q) p.set("q", f.q);
+  if (f.status) p.set("status", f.status);
+  if (f.user_id) p.set("user_id", String(f.user_id));
+  return p.toString();
+};
 
 export const api = {
   me: () => req<{ id: number; email: string; is_admin: boolean }>("/auth/me"),
   adminOverview: () => req<AdminOverview>("/admin/overview"),
   adminRecordings: () => req<AdminVideo[]>("/admin/recordings"),
   adminUserProjects: (id: number) => req<AdminProject[]>(`/admin/users/${id}/projects`),
-  adminProjectVideos: (id: number, page: number) => req<AdminVideos>(`/admin/projects/${id}/videos?page=${page}`),
+  adminUser: (id: number) => req<AdminUser>(`/admin/users/${id}`),
+  adminProject: (id: number) => req<AdminProject>(`/admin/projects/${id}`),
+  adminProjectVideos: (id: number, f: AdminVideoFilter) => req<AdminVideos>(`/admin/projects/${id}/videos?${adminQuery(f)}`),
+  adminVideos: (f: AdminVideoFilter) => req<AdminVideos>(`/admin/videos?${adminQuery(f)}`),
   adminStop: (id: number) => req<AdminVideo>(`/admin/videos/${id}/stop`, { method: "POST" }),
   adminRemoveFiles: (video_ids: number[]) => req<RemoveFilesResult>("/admin/remove-files", { method: "POST", body: body({ video_ids }) }),
   adminDeleteVideo: (id: number) => req<void>(`/admin/videos/${id}`, { method: "DELETE" }),
