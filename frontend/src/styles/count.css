@@ -63,7 +63,7 @@
   border: 1px solid var(--border); color: var(--text); font: 600 var(--fs-xs) var(--mono); white-space: nowrap; transition: opacity .1s; }
 .tl-btns { display: flex; flex-direction: column; justify-content: space-between; gap: 4px; }
 .tl-btns .btn { flex: 1; min-width: 34px; justify-content: center; }
-.goto input { width: 96px; padding: 3px 8px; font-size: var(--fs-xs); }
+.goto input { width: 96px; padding: 3px 8px; min-height: 28px; font-size: var(--fs-xs); }
 .goto input[aria-invalid="true"] { border-color: var(--danger); }
 
 /* side panel */
@@ -93,7 +93,8 @@
 .mactions .btn { padding: 2px 4px; font-size: 12px; }
 .mrow.pending { opacity: .6; }
 .mrow.editing { display: flex; align-items: center; gap: 4px; background: var(--surface-2); }
-.mrow.editing select, .mrow.editing input { padding: 2px 4px; font-size: var(--fs-sm); }
+.mrow.editing select, .mrow.editing input { padding: 2px 4px; min-height: 28px; font-size: var(--fs-sm); }
+.mrow.editing select { padding-right: 24px; background-position: right 7px center; }
 .mrow.editing input[type=number] { width: 70px; }
 .mrow.editing select { min-width: 0; max-width: 140px; }
 .mrow .mtype { flex: 0 1 auto; min-width: 0; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -150,9 +151,10 @@
 .lines-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); padding: 4px; border-radius: var(--r-md); border: 1px solid transparent; }
 .lines-list li.sel { border-color: var(--focus); }
 .lines-list input[type="text"] { flex: 1; min-width: 0; }
-.swatches { display: inline-flex; gap: 4px; }
-.swatch { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; outline: 1px solid var(--border); cursor: pointer; padding: 0; }
-.swatch.on { border-color: var(--text, #fff); }
+.swatches { display: inline-flex; gap: 6px; align-items: center; }
+.swatch { width: 24px; height: 24px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--text) 35%, transparent); cursor: pointer; padding: 0; transition: transform .1s, box-shadow .1s; }
+.swatch:hover { transform: scale(1.12); }
+.swatch:focus-visible, .swatch.on { outline: none; box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus); }
 
 /* who was it? boxes on the video, numbered candidates to click, saved people followed */
 .person-overlay { position: absolute; z-index: 5; pointer-events: none; overflow: visible; }

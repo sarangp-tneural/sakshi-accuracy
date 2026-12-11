@@ -91,9 +91,9 @@ export default function MarkingsEditor({ projectId, onChange }: { projectId: num
         {current.map((t, i) => (
           <div key={t.id} role="listitem" className={`keyrow mk-row ${capturing === t.id ? "capturing" : ""}`}>
             <span className="row" style={{ gap: 6 }}>
-              <input type="color" aria-label={`Colour of ${t.label}`} value={t.color ?? "#64748b"} style={{ width: 28, padding: 0 }}
+              <input type="color" aria-label={`Colour of ${t.label}`} value={t.color ?? "#64748b"}
                 onChange={(e) => void patch(t.id, { color: e.target.value })} />
-              <input aria-label="Marking name" defaultValue={t.label} maxLength={60} key={t.label} style={{ minWidth: 0, flex: 1 }}
+              <input type="text" aria-label="Marking name" defaultValue={t.label} maxLength={60} key={t.label} style={{ minWidth: 0, flex: 1 }}
                 onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== t.label) void patch(t.id, { label: v }); else e.target.value = t.label; }}
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />
             </span>
@@ -117,8 +117,8 @@ export default function MarkingsEditor({ projectId, onChange }: { projectId: num
 
       <div className="keyrow mk-row mk-new" role="group" aria-label="Add a marking">
         <span className="row" style={{ gap: 6 }}>
-          <input type="color" aria-label="Colour of the new marking" value={draft.color} style={{ width: 28, padding: 0 }} onChange={(e) => setDraft({ ...draft, color: e.target.value })} />
-          <input aria-label="New marking name" placeholder="New marking, e.g. Greeting" value={draft.label} maxLength={60} style={{ minWidth: 0, flex: 1 }}
+          <input type="color" aria-label="Colour of the new marking" value={draft.color} onChange={(e) => setDraft({ ...draft, color: e.target.value })} />
+          <input type="text" aria-label="New marking name" placeholder="New marking, e.g. Greeting" value={draft.label} maxLength={60} style={{ minWidth: 0, flex: 1 }}
             onChange={(e) => setDraft({ ...draft, label: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter" && canAdd) void add(); }} />
         </span>
         <select aria-label="Direction of the new marking" value={draft.direction} onChange={(e) => setDraft({ ...draft, direction: e.target.value as Dir })}>
