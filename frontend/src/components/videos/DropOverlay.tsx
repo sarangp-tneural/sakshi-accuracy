@@ -27,7 +27,7 @@ export default function DropOverlay({ onFiles }: { onFiles: (files: File[]) => v
   if (!over) return null;
   return (
     <div className="dropveil" role="status" aria-live="polite">
-      <div className="dropbox"><b>Drop to upload</b><span>MP4, AVI or MOV, up to 4 GB each</span></div>
+      <div className="dropbox"><b>Drop to upload</b><span>MP4, AVI, MOV or MKV, up to 4 GB each</span></div>
     </div>
   );
 }

@@ -88,7 +88,7 @@ Formulas: FP = system − TP · FN = actual − TP · over/under = system − ac
 The project's **Report** tab lists every video with totals (counts summed, then divided), and the CSV/Excel export has an Evaluation block. The maths lives in `backend/app/metrics.py`; TP is stored with `tp_source` (`manual` now) so timestamp matching can fill it later. Apply the migrations with `cd backend && uv run alembic upgrade head`.
 
 ## How to test with a real video
-1. Log in, create a project, **Upload video** (MP4/AVI/MOV). Status goes `processing` → `ready` (a browser-playable H.264 copy is made; the original is never modified).
+1. Log in, create a project, **Upload video** (MP4/AVI/MOV/MKV). Status goes `processing` → `ready` (a browser-playable H.264 copy is made; the original is never modified).
 2. Open it, play at 4x, count with the keys, try Undo, click a mark to jump, edit/delete a mark.
 3. Settings: rebind a key (try one already used → Swap/Cancel), reload, confirm it persisted.
 4. Enter Sakshi's numbers (leave one blank = "not entered", enter 0 = zero), check the comparison, export CSV / Excel.

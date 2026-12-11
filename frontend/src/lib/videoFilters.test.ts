@@ -133,11 +133,12 @@ describe("paging labels", () => {
 });
 
 describe("upload check", () => {
-  it("accepts mp4/avi/mov in any case, rejects the rest", () => {
+  it("accepts mp4/avi/mov/mkv in any case, rejects the rest", () => {
     expect(checkFile({ name: "a.MP4", size: 10 })).toBeNull();
     expect(checkFile({ name: "a.avi", size: 10 })).toBeNull();
     expect(checkFile({ name: "a.mov", size: 10 })).toBeNull();
-    expect(checkFile({ name: "a.mkv", size: 10 })).toMatch(/not supported/);
+    expect(checkFile({ name: "a.MKV", size: 10 })).toBeNull();
+    expect(checkFile({ name: "a.wmv", size: 10 })).toMatch(/not supported/);
     expect(checkFile({ name: "noext", size: 10 })).toMatch(/not supported/);
     expect(checkFile({ name: "a.mp4", size: 0 })).toMatch(/empty/);
     expect(checkFile({ name: "a.mp4", size: 5 * 1024 ** 3 })).toMatch(/4 GB/);

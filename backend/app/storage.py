@@ -5,7 +5,7 @@ from fastapi import HTTPException, UploadFile
 
 from .config import settings
 
-ALLOWED_EXT = {".mp4", ".avi", ".mov"}
+ALLOWED_EXT = {".mp4", ".avi", ".mov", ".mkv"}
 CHUNK = 1024 * 1024
 
 
@@ -73,7 +73,7 @@ def ensure_disk_space(needed: int) -> None:
 def check_upload_name(filename: str) -> str:
     ext = Path(filename or "").suffix.lower()
     if ext not in ALLOWED_EXT:
-        raise HTTPException(415, "Only MP4, AVI and MOV files are allowed")
+        raise HTTPException(415, "Only MP4, AVI, MOV and MKV files are allowed")
     return ext
 
 
