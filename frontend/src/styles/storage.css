@@ -5,7 +5,7 @@
 
 .st-disk, .st-projects, .st-list { display: flex; flex-direction: column; gap: var(--s-3); }
 .st-disk-head { flex-wrap: wrap; }
-.st-bar { display: flex; height: 22px; border-radius: 99px; overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); }
+.st-bar { display: flex; height: 22px; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); border: 1px solid var(--border); }
 .st-bar i { display: block; height: 100%; }
 .st-mine, .st-legend i.st-mine { background: var(--c1, #3b82f6); }
 .st-other, .st-legend i.st-other { background: #8a94a1; }
@@ -19,8 +19,8 @@
 .st-plist > li.sel { border-color: var(--c1, #3b82f6); background: var(--surface-2); }
 .st-prow { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(80px, 3fr) 80px 80px; gap: var(--s-3); align-items: center; width: 100%; background: none; border: 0; padding: 0; color: inherit; text-align: left; cursor: pointer; font: inherit; }
 .st-pname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.st-pbar { height: 10px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
-.st-pbar i { display: block; height: 100%; background: var(--c1, #3b82f6); border-radius: 99px; }
+.st-pbar { height: 10px; border-radius: var(--r-sm); background: var(--surface-2); overflow: hidden; }
+.st-pbar i { display: block; height: 100%; background: var(--c1, #3b82f6); border-radius: var(--r-sm); }
 .st-psize { text-align: right; }
 .st-rule { flex-wrap: wrap; gap: var(--s-2); padding-top: 4px; border-top: 1px dashed var(--border); }
 
@@ -29,6 +29,6 @@
 .st-bulk { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2); border: 1px solid var(--border); position: sticky; top: 8px; z-index: 3; }
 .st-table td { vertical-align: middle; }
 .st-table tr.sel td { background: var(--surface-2); }
-.st-sbar { display: block; width: 120px; height: 6px; margin-top: 4px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
+.st-sbar { display: block; width: 120px; height: 6px; margin-top: 4px; border-radius: var(--r-sm); background: var(--surface-2); overflow: hidden; }
 .st-sbar i { display: block; height: 100%; background: var(--c1, #3b82f6); }
 .st-tags { display: flex; flex-wrap: wrap; gap: 4px; }

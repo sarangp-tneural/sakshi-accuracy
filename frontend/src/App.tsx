@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, Navigate, Route, Routes } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { api, getToken, setToken } from "./api";
 import Login from "./pages/Login";
 import Projects from "./pages/Projects";
@@ -24,7 +24,7 @@ export default function App() {
       <ErrorBoundary>
         {getToken() && (
           <header className="topbar">
-            <nav className="topnav"><Link to="/">Sakshi Verify</Link><Link to="/dashboard" className="toplink">Dashboard</Link><Link to="/storage" className="toplink">Storage &amp; Cleanup</Link></nav>
+            <nav className="topnav" aria-label="Main"><Link to="/" className="brand">Sakshi Verify</Link><NavLink to="/" end className="toplink">Projects</NavLink><NavLink to="/dashboard" className="toplink">Dashboard</NavLink><NavLink to="/storage" className="toplink">Storage &amp; Cleanup</NavLink></nav>
             <div className="profile">
               {email && <span className="profile-email" title={email}>{email}</span>}
               <button className="btn sm" onClick={() => { setToken(null); location.href = "/login"; }}>Log out</button>

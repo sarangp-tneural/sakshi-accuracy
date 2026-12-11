@@ -110,9 +110,9 @@ export function VideoTable({ videos, truncated }: { videos: DashVideo[]; truncat
   const click = (k: SortKey) => { if (k === key) setDir((d) => (d === "asc" ? "desc" : "asc")); else { setKey(k); setDir(k === "name" ? "asc" : "desc"); } };
   return (
     <>
-      <input className="dsearch" type="search" placeholder="🔍  Search video, project or camera" aria-label="Search videos" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} />
+      <input className="dsearch" type="search" placeholder="Search video, project or camera" aria-label="Search videos" value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} />
       <div className="scroll-x">
-        <table className="table cmp dtable">
+        <table className="table cmp dtable lastleft">
           <thead><tr>
             {COLS.map((c) => (
               <th key={c.key} scope="col" aria-sort={c.key === key ? (dir === "asc" ? "ascending" : "descending") : "none"}>

@@ -17,9 +17,8 @@ export default function Login() {
     } catch (x) { setErr((x as Error).message); setBusy(false); }
   }
   return (
-    <form className="card center-card" onSubmit={submit}>
-      <h1 style={{ fontSize: "var(--fs-xl)" }}>Sakshi Verify</h1>
-      <p className="muted" style={{ margin: 0 }}>Log in to count and compare.</p>
+    <form className="card center-card login-card" onSubmit={submit}>
+      <div className="login-brand"><h1>Sakshi Verify</h1><p>Sign in to your account</p></div>
       <Field label="Email" htmlFor="email"><input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus /></Field>
       <Field label="Password" htmlFor="password"><input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></Field>
       {err && <p className="alert" role="alert">{err}</p>}
